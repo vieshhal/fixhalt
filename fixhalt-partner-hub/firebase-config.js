@@ -21,6 +21,7 @@ window.FIXHALT_CONFIG = {
     projectId: "fixhalt-37c5b",
     storageBucket: "fixhalt-37c5b.firebasestorage.app",
     messagingSenderId: "286041891207",
-    appId: "G-4DMX3M9605"
+    appId: "1:286041891207:web:4664607c7aae1170c23322",
+    measurementId: "G-4DMX3M9605"
   }
 };
