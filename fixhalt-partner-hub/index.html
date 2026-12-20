@@ -1,0 +1,3343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FixHalt Partner Hub — Hyderabad Outreach CRM & Onboarding Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            slatebg: '#0F172A',
+            brand: {
+              50: '#FFF7ED',
+              100: '#FFEDD5',
+              200: '#FED7AA',
+              400: '#FB923C',
+              500: '#F97316',
+              600: '#EA580C',
+              700: '#C2410C'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: #F8FAFC;
+      color: #0F172A;
+    }
+    .auth-bg {
+      background:
+        radial-gradient(circle at 12% 20%, rgba(249, 115, 22, 0.16), transparent 36%),
+        radial-gradient(circle at 88% 82%, rgba(59, 130, 246, 0.14), transparent 38%),
+        #0F172A;
+    }
+    .toast-enter {
+      animation: slideIn 0.2s ease-out;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .thin-scroll::-webkit-scrollbar { height: 7px; width: 7px; }
+    .thin-scroll::-webkit-scrollbar-track { background: #F1F5F9; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+    .thin-scroll::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+  </style>
+  <!-- Editable Firebase Configuration File -->
+  <script src="./firebase-config.js"></script>
+</head>
+<body class="min-h-screen antialiased">
+  <div id="app"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="fixed bottom-4 right-4 z-[999] flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
+
+  <script type="module">
+    import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      initializeFirestore,
+      collection,
+      doc,
+      getDoc,
+      getDocs,
+      setDoc,
+      addDoc,
+      updateDoc,
+      deleteDoc,
+      onSnapshot,
+      query,
+      where,
+      limit,
+      serverTimestamp,
+      writeBatch
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // CONSTANTS & STARTER DATA
+    // =========================================================================
+    const ZONES = ["Central", "East", "West", "South", "North", "Old City", "Secunderabad"];
+    const VEHICLE_TYPES = ["Car", "Bike", "Car & Bike", "Decor Shop"];
+    const LEAD_STATUSES = ["New", "Contacted", "Interested", "Follow-Up", "Onboarded", "Not Interested"];
+
+    // Exact 8 Hyderabad starter garages — phone numbers intentionally left blank (no fake data)
+    const STARTER_GARAGES = [
+      { id: "seed_garage_1", shopName: "Ramesh Bike Point", area: "Amberpet", zone: "Central", vehicleType: "Bike" },
+      { id: "seed_garage_2", shopName: "Naveen Bike Clinic", area: "Amberpet", zone: "Central", vehicleType: "Bike" },
+      { id: "seed_garage_3", shopName: "Kiran Auto Garage", area: "Amberpet", zone: "Central", vehicleType: "Car & Bike" },
+      { id: "seed_garage_4", shopName: "Mahesh Two Wheeler Works", area: "Amberpet", zone: "Central", vehicleType: "Bike" },
+      { id: "seed_garage_5", shopName: "Azam Two Wheeler Garage", area: "Banjara Hills", zone: "Central", vehicleType: "Bike" },
+      { id: "seed_garage_6", shopName: "Bismillah Two Wheeler Garage", area: "Begumpet", zone: "Central", vehicleType: "Bike" },
+      { id: "seed_garage_7", shopName: "BMR Car Services", area: "Nagole", zone: "East", vehicleType: "Car" },
+      { id: "seed_garage_8", shopName: "Carz Doctor", area: "Nagole", zone: "East", vehicleType: "Car" }
+    ];
+
+    const CHECKLIST_ITEMS = [
+      { key: "addressConfirmed", label: "Confirm shop address & landmark" },
+      { key: "mapsConfirmed", label: "Add accurate Google Maps location link" },
+      { key: "hoursConfirmed", label: "Set working hours & weekly off day" },
+      { key: "breakdownConfirmed", label: "Confirm pickup/drop & 24/7 breakdown option" },
+      { key: "servicesConfirmed", label: "List main repair / decor services offered" }
+    ];
+
+    const FIRESTORE_RULES_TEXT = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // FixHalt Partner Hub shared workspace
+    // Enable Authentication -> Sign-in method -> Anonymous
+    match /artifacts/{appId}/public/data/{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}`;
+
+    // =========================================================================
+    // STATE
+    // =========================================================================
+    const S = {
+      // Firebase & Diagnostics
+      app: null,
+      auth: null,
+      db: null,
+      appId: "fixhalt-partner-hub",
+      projectId: "",
+      authUid: "",
+      configSource: "none",
+      dbStatus: "connecting", // connecting | connected | config-missing | error
+      dbError: "",
+      retryCount: 0,
+      isFileProtocol: window.location.protocol === "file:",
+      showQuickConfig: false,
+
+      // Startup check
+      adminCheckDone: false,
+      adminExists: null, // null | true | false
+
+      // Auth & Navigation
+      currentUser: null,
+      authView: "signin", // signin | request | setup
+      requestRole: "dealer", // dealer | team
+      activeTab: "overview", // overview | tracker | scripts | approvals
+      approvalsSubTab: "dealers", // dealers | team | create | directory | messages | audit | diagnostics
+      mobileMenuOpen: false,
+
+      // Drafts (prevent input loss on live snapshot updates)
+      signInDraft: { email: "", password: "" },
+      reqDraft: {
+        ownerName: "", shopName: "", area: "", zone: "Central",
+        vehicleType: "Bike", phone: "", email: "", password: "", confirmPassword: ""
+      },
+      setupDraft: { fullName: "", email: "", password: "", confirmPassword: "" },
+      createDraft: {
+        role: "dealer", fullName: "", shopName: "", area: "", zone: "Central",
+        vehicleType: "Bike", phone: "", email: "", password: "", linkedLeadId: ""
+      },
+      dealerDraft: null,
+      dealerMsgText: "",
+      showPw: {},
+
+      // Live Firestore data
+      appConfig: null,
+      users: [],
+      leads: [],
+      messages: [],
+      auditLogs: [],
+
+      // CRM Controls
+      filters: { search: "", zone: "All", area: "All", type: "All", status: "All" },
+      dirSearch: "",
+      dirRoleFilter: "All",
+      scriptLang: "en", // en | te
+      selectedLeadId: "",
+      scriptTempPassword: "",
+      lastWelcomeCreds: null,
+
+      // Active listeners
+      unsubs: [],
+      userUnsub: null,
+      msgUnsub: null,
+      initInFlight: false
+    };
+
+    // =========================================================================
+    // SAFE STORAGE & CRYPTO HELPERS (With pure-JS SHA-256 fallback)
+    // =========================================================================
+    function safeGet(store, key) {
+      try { return store.getItem(key); } catch { return null; }
+    }
+    function safeSet(store, key, val) {
+      try { store.setItem(key, val); } catch {}
+    }
+    function safeRemove(store, key) {
+      try { store.removeItem(key); } catch {}
+    }
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeUrl(url) {
+      const s = String(url || "").trim();
+      if (!s) return "";
+      if (/^https?:\/\//i.test(s)) return s;
+      return "https://" + s;
+    }
+
+    function utf8Bytes(str) {
+      if (typeof TextEncoder !== "undefined") {
+        return new TextEncoder().encode(str);
+      }
+      const utf8 = unescape(encodeURIComponent(str));
+      const arr = new Uint8Array(utf8.length);
+      for (let i = 0; i < utf8.length; i++) arr[i] = utf8.charCodeAt(i);
+      return arr;
+    }
+
+    // Pure-JS FIPS 180-4 SHA-256 fallback (for non-secure HTTP/sandbox contexts)
+    function sha256Fallback(message) {
+      const bytes = utf8Bytes(message);
+      const K = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+      ];
+      let H = [
+        0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+        0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
+      ];
+      const bitLen = bytes.length * 8;
+      const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+      const buf = new Uint8Array(paddedLen);
+      buf.set(bytes);
+      buf[bytes.length] = 0x80;
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+      dv.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+      const w = new Uint32Array(64);
+      const rotr = (n, x) => (x >>> n) | (x << (32 - n));
+
+      for (let i = 0; i < paddedLen; i += 64) {
+        for (let t = 0; t < 16; t++) w[t] = dv.getUint32(i + t * 4, false);
+        for (let t = 16; t < 64; t++) {
+          const s0 = rotr(7, w[t - 15]) ^ rotr(18, w[t - 15]) ^ (w[t - 15] >>> 3);
+          const s1 = rotr(17, w[t - 2]) ^ rotr(19, w[t - 2]) ^ (w[t - 2] >>> 10);
+          w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let t = 0; t < 64; t++) {
+          const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+          const ch = (e & f) ^ (~e & g);
+          const temp1 = (h + S1 + ch + K[t] + w[t]) >>> 0;
+          const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const temp2 = (S0 + maj) >>> 0;
+          h = g; g = f; f = e; e = (d + temp1) >>> 0;
+          d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+        }
+        H = [
+          (H[0] + a) >>> 0, (H[1] + b) >>> 0, (H[2] + c) >>> 0, (H[3] + d) >>> 0,
+          (H[4] + e) >>> 0, (H[5] + f) >>> 0, (H[6] + g) >>> 0, (H[7] + h) >>> 0
+        ];
+      }
+      return H.map(v => v.toString(16).padStart(8, "0")).join("");
+    }
+
+    async function sha256Hex(str) {
+      try {
+        if (window.crypto && window.crypto.subtle) {
+          const buf = await window.crypto.subtle.digest("SHA-256", utf8Bytes(str));
+          return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+        }
+      } catch {}
+      return sha256Fallback(str);
+    }
+
+    function generateSalt(len = 16) {
+      const bytes = new Uint8Array(len);
+      try {
+        if (window.crypto && window.crypto.getRandomValues) {
+          window.crypto.getRandomValues(bytes);
+        } else {
+          for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
+        }
+      } catch {
+        for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function generateStrongPassword() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#";
+      const arr = new Uint8Array(10);
+      try {
+        if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(arr);
+        else for (let i = 0; i < 10; i++) arr[i] = Math.floor(Math.random() * 256);
+      } catch {
+        for (let i = 0; i < 10; i++) arr[i] = Math.floor(Math.random() * 256);
+      }
+      return "FH-" + Array.from(arr).map(n => chars[n % chars.length]).join("");
+    }
+
+    async function hashPassword(password, salt) {
+      return sha256Hex(`${salt}:${password}`);
+    }
+
+    // =========================================================================
+    // UI HELPERS (Icons, Toasts, Modals, Formatting)
+    // =========================================================================
+    const ICONS = {
+      wrench: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+      eye: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/><circle cx="12" cy="12" r="3"/></svg>`,
+      eyeOff: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0 1 12 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 0 1 1.563-3.029m5.858.908a3 3 0 1 1 4.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18"/></svg>`,
+      phone: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 0 1 2-2h3.28a1 1 0 0 1 .948.684l1.498 4.493a1 1 0 0 1-.502 1.21l-2.257 1.13a11.042 11.042 0 0 0 5.516 5.516l1.13-2.257a1 1 0 0 1 1.21-.502l4.493 1.498a1 1 0 0 1 .684.949V19a2 2 0 0 1-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>`,
+      chat: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 0 1-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>`,
+      logout: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v1"/></svg>`,
+      shield: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0 1 12 2.944a11.955 11.955 0 0 1-8.618 3.04A12.02 12.02 0 0 0 3 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>`,
+      plus: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>`,
+      upload: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>`,
+      download: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>`,
+      copy: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+      check: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`,
+      x: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>`,
+      trash: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0 1 16.138 21H7.862a2 2 0 0 1-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v3M4 7h16"/></svg>`,
+      edit: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5m-1.414-9.414a2 2 0 1 1 2.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>`,
+      key: `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 0 1 2 2m4 0a6 6 0 0 1-7.743 5.743L11 17H9v2H7v2H4a1 1 0 0 1-1-1v-2.586a1 1 0 0 1 .293-.707l5.964-5.964A6 6 0 1 1 21 9z"/></svg>`
+    };
+
+    function toast(msg, type = "info") {
+      const root = document.getElementById("toast-root");
+      if (!root) return;
+      const colors = {
+        success: "bg-emerald-600 text-white",
+        error: "bg-rose-600 text-white",
+        warn: "bg-amber-600 text-white",
+        info: "bg-slate-900 text-white"
+      };
+      const el = document.createElement("div");
+      el.className = `toast-enter pointer-events-auto rounded-lg shadow-lg px-4 py-3 text-sm font-medium flex items-start justify-between gap-3 ${colors[type] || colors.info}`;
+      el.innerHTML = `<span class="leading-snug">${esc(msg)}</span><button class="opacity-80 hover:opacity-100 shrink-0">${ICONS.x}</button>`;
+      el.querySelector("button").addEventListener("click", () => el.remove());
+      root.appendChild(el);
+      setTimeout(() => el.remove(), 4200);
+    }
+
+    function openModal(html, maxW = "max-w-lg") {
+      const root = document.getElementById("modal-root");
+      root.innerHTML = `
+        <div id="modal-backdrop" class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto">
+          <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full ${maxW} max-h-[90vh] overflow-y-auto thin-scroll">
+            ${html}
+          </div>
+        </div>
+      `;
+      document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+        if (e.target.id === "modal-backdrop") closeModal();
+      });
+    }
+
+    function closeModal() {
+      const root = document.getElementById("modal-root");
+      if (root) root.innerHTML = "";
+    }
+
+    function confirmModal({ title, message, confirmLabel = "Confirm", danger = false, onConfirm }) {
+      openModal(`
+        <div class="p-6">
+          <h3 class="text-lg font-bold text-slate-900">${esc(title)}</h3>
+          <p class="text-sm text-slate-600 mt-2 leading-relaxed">${esc(message)}</p>
+          <div class="mt-6 flex items-center justify-end gap-2.5">
+            <button data-modal-close class="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button id="btn-confirm-ok" class="px-4 py-2 text-sm font-semibold rounded-lg text-white ${danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-brand-500 hover:bg-brand-600'}">${esc(confirmLabel)}</button>
+          </div>
+        </div>
+      `, "max-w-md");
+      document.getElementById("btn-confirm-ok").addEventListener("click", async () => {
+        closeModal();
+        await onConfirm();
+      });
+    }
+
+    function formatDate(ts) {
+      if (!ts) return "—";
+      try {
+        const d = ts.toDate ? ts.toDate() : new Date(ts);
+        if (isNaN(d.getTime())) return "—";
+        return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+      } catch { return "—"; }
+    }
+
+    function formatDateTime(ts) {
+      if (!ts) return "—";
+      try {
+        const d = ts.toDate ? ts.toDate() : new Date(ts);
+        if (isNaN(d.getTime())) return "—";
+        return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+      } catch { return "—"; }
+    }
+
+    function hoursAgo(ts) {
+      if (!ts) return null;
+      try {
+        const d = ts.toDate ? ts.toDate() : new Date(ts);
+        if (isNaN(d.getTime())) return null;
+        return (Date.now() - d.getTime()) / (1000 * 60 * 60);
+      } catch { return null; }
+    }
+
+    function normalizePhone(phone) {
+      const digits = String(phone || "").replace(/\D/g, "");
+      if (!digits) return "";
+      if (digits.length === 10) return "91" + digits;
+      if (digits.length === 11 && digits.startsWith("0")) return "91" + digits.slice(1);
+      return digits;
+    }
+
+    function buildWaLink(phone, text) {
+      const p = normalizePhone(phone);
+      if (!p || p.length < 10) return "";
+      return `https://wa.me/${p}?text=${encodeURIComponent(text || "")}`;
+    }
+
+    function copyText(text, label = "Copied to clipboard") {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => toast(label, "success")).catch(() => fallbackCopy(text, label));
+      } else {
+        fallbackCopy(text, label);
+      }
+    }
+
+    function fallbackCopy(text, label) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); toast(label, "success"); } catch { toast("Copy failed — select manually", "error"); }
+      ta.remove();
+    }
+
+    function statusBadge(status) {
+      const map = {
+        "New": "bg-slate-100 text-slate-700 border-slate-200",
+        "Contacted": "bg-sky-50 text-sky-700 border-sky-200",
+        "Interested": "bg-amber-50 text-amber-700 border-amber-200",
+        "Follow-Up": "bg-purple-50 text-purple-700 border-purple-200",
+        "Onboarded": "bg-emerald-50 text-emerald-700 border-emerald-200",
+        "Not Interested": "bg-rose-50 text-rose-700 border-rose-200",
+        "approved": "bg-emerald-50 text-emerald-700 border-emerald-200",
+        "pending": "bg-amber-50 text-amber-700 border-amber-200",
+        "rejected": "bg-rose-50 text-rose-700 border-rose-200",
+        "revoked": "bg-slate-200 text-slate-700 border-slate-300"
+      };
+      return map[status] || "bg-slate-100 text-slate-700 border-slate-200";
+    }
+
+    // =========================================================================
+    // FIRESTORE PATH HELPERS
+    // =========================================================================
+    const colRef = (name) => collection(S.db, "artifacts", S.appId, "public", "data", name);
+    const docRef = (name, id) => doc(S.db, "artifacts", S.appId, "public", "data", name, id);
+
+    async function logAudit(action, detail, actorEmail) {
+      if (!S.db) return;
+      try {
+        await addDoc(colRef("audit_logs"), {
+          action,
+          detail,
+          actor: actorEmail || S.currentUser?.email || "system",
+          createdAt: serverTimestamp()
+        });
+      } catch {}
+    }
+
+    // =========================================================================
+    // OUTREACH SCRIPTS ENGINE (ENGLISH + TENGLISH)
+    // =========================================================================
+    function getLoginUrl() {
+      if (window.location.protocol === "file:") return "YOUR_HOSTED_NETLIFY_URL";
+      return window.location.origin + window.location.pathname;
+    }
+
+    function getScriptsList(lead, tempPassword = "") {
+      const shop = lead?.shopName || "{Shop Name}";
+      const area = lead?.area || "Hyderabad";
+      const email = lead?.email || S.lastWelcomeCreds?.email || "dealer@email.com";
+      const pwd = tempPassword || S.scriptTempPassword || S.lastWelcomeCreds?.password || "[Password shared by Admin]";
+      const url = getLoginUrl();
+
+      if (S.scriptLang === "te") {
+        return [
+          {
+            id: "wa_first",
+            title: "First WhatsApp Pitch (6 Months Free)",
+            tag: "WhatsApp",
+            text: `Namaskaram ${shop} team!\n\nNenu FixHalt (fixhalt.com) nundi call/message chestunnanu. ${area} lo mee shop baga nadustundi — memu Hyderabad lo vehicle owners ni local trusted garages tho direct ga connect chestunnamu.\n\n*Launch Partner Offer:*\n- First *6 months completely FREE*\n- Tarvata just *₹15/day* matrame\n- *0% commission* (customer bill meeda okka rupaayi kuda commission teesukomu)\n\nMee shop details list cheyali ante reply ivvandi, 2 mins lo setup cheddam!`
+          },
+          {
+            id: "cold_call",
+            title: "Cold Call Opening Script",
+            tag: "Call",
+            text: `"Hello, ${shop} nundi matladutunnara? Namaskaram, nenu FixHalt.com nundi matladutunnanu. Memu ${area} lo car/bike repair shops ni online lo customer requests ki connect chestunnamu. Pedda advantage entante first 6 months full FREE, 0% commission — customer ichina bill mottam mee daggarne untundi. Tarvata meeku use anipiste matrame ₹15 per day. Oka 2 minutes mee shop details WhatsApp lo confirm chesukovala?"`
+          },
+          {
+            id: "followup_48",
+            title: "48-Hour Follow-Up Message",
+            tag: "Follow-Up",
+            text: `Namaskaram ${shop} garu, FixHalt nundi follow-up.\n\nMonna memu ${area} shops kosam *6 months FREE, 0% commission* listing offer share chesamu. Mee spot reserve cheyali ante just "YES" ani reply ivvandi — memu free ga mee profile create chesi ready chestamu!`
+          },
+          {
+            id: "obj_walkin",
+            title: "Objection: 'Walk-in customers chalu'",
+            tag: "Objection",
+            text: `"Chala manchidi sir, walk-in customers undatam ante mee service quality bagundani artham. FixHalt mee regular customers ni disturb cheyadu — extra ga ${area} lo kottha breakdown calls mariyu regular servicing inquiries vastayi. First 6 months free kabatti risk em ledu, extra income lagane try cheyandi!"`
+          },
+          {
+            id: "obj_price",
+            title: "Objection: '₹15/day enduku pay cheyali?'",
+            tag: "Objection",
+            text: `"Sir, first 6 months oka rupaayi kuda pay cheyakarledu — zero upfront charge. Tarvata kuda per day ₹15 (month ki ₹450) ante okka chinna service/puncture job kante takkuva. And *0% commission* kabatti mee regular bookings meeda pedda savings untundi. Meeku results vastene continue cheyandi!"`
+          },
+          {
+            id: "obj_time",
+            title: "Objection: 'Apps use cheyadaniki time ledu'",
+            tag: "Objection",
+            text: `"Totally artham ayyindi sir — meeru garage work meeda focus cheyandi. Profile setup mottam meme chestamu. Customers direct ga mee phone number ke call chestaru, complicated dashboard maintain chese pani ledu!"`
+          },
+          {
+            id: "decor_pitch",
+            title: "Decor Shop Partner Pitch",
+            tag: "Decor Shop",
+            text: `Namaskaram ${shop} team!\n\nFixHalt.com lo memu ${area} lo garages tho paatu trusted **Car & Bike Decor / Accessories shops** ni kuda onboard chestunnamu.\n\n- First *6 months FREE*\n- Tarvata just *₹15/day*\n- *0% commission*\n\nSeat covers, lighting, detailing & accessories kosam nearby customers direct ga mimmalni contact avutaru. Interested unte reply ivvandi!`
+          },
+          {
+            id: "welcome_dealer",
+            title: "Dealer Approved Welcome Message",
+            tag: "Onboarding",
+            text: `Welcome to *FixHalt Partner Hub*, ${shop}!\n\nMee partner portal account Admin approve chesaru. Kindha unna details tho login ayyi mee shop profile & checklist complete cheyandi:\n\n🔗 *Portal Link:* ${url}\n📧 *Email:* ${email}\n🔑 *Password:* ${pwd}\n\nOffer confirmed: *6 Months Free | ₹15/day tarvata | 0% Commission*.\nLogin ayyaka password change / update chesukovalsi unte Admin ki message pettandi!`
+          }
+        ];
+      }
+
+      return [
+        {
+          id: "wa_first",
+          title: "First WhatsApp Pitch (6 Months Free)",
+          tag: "WhatsApp",
+          text: `Hi ${shop} team!\n\nI'm reaching out from *FixHalt (fixhalt.com)*. We're onboarding trusted local garages and service centers in ${area}, Hyderabad to connect them directly with nearby vehicle owners.\n\n*Founding Partner Offer:*\n- First *6 months completely FREE*\n- Just *₹15/day* after that\n- *0% commission* (you keep 100% of every job)\n\nReply "YES" if you'd like us to set up your listing in 2 minutes!`
+        },
+        {
+          id: "cold_call",
+          title: "Cold Call Opening Script",
+          tag: "Call",
+          text: `"Hello, am I speaking with ${shop}? Hi, I'm calling from FixHalt.com. We're launching a local discovery platform in ${area} to send vehicle service and breakdown calls directly to trusted workshops. For founding partners, the first 6 months are completely free with 0% commission — after that it's just ₹15/day only if you find it useful. Can I share the quick details on WhatsApp?"`
+        },
+        {
+          id: "followup_48",
+          title: "48-Hour Follow-Up Message",
+          tag: "Follow-Up",
+          text: `Hi ${shop} team, quick follow-up from FixHalt.\n\nWe're still holding our *6 months FREE, 0% commission* launch slot for workshops in ${area}. Reply "YES" and we'll activate your listing for you today!`
+        },
+        {
+          id: "obj_walkin",
+          title: "Objection: 'I already have walk-in customers'",
+          tag: "Objection",
+          text: `"That's great — strong walk-ins mean customers trust your work. FixHalt doesn't replace your regular crowd; it adds extra high-intent breakdown and servicing calls from ${area} on slower hours. With 6 months free and 0% commission, there's zero risk to test it."`
+        },
+        {
+          id: "obj_price",
+          title: "Objection: 'Why ₹15/day after 6 months?'",
+          tag: "Objection",
+          text: `"You pay ₹0 for the first 6 full months. Even after that, ₹15/day (about ₹450/month) is less than a single minor service job — and unlike commission apps that take 15–25% per booking, FixHalt charges *0% commission* so you keep everything you earn."`
+        },
+        {
+          id: "obj_time",
+          title: "Objection: 'No time to manage an app'",
+          tag: "Objection",
+          text: `"No problem at all — we handle the profile setup for you. Customers call your workshop number directly, so you don't have to sit on a screen managing bookings."`
+        },
+        {
+          id: "decor_pitch",
+          title: "Decor Shop Partner Pitch",
+          tag: "Decor Shop",
+          text: `Hi ${shop} team!\n\nAlongside workshops, *FixHalt.com* is onboarding trusted **Car & Bike Decor / Accessories shops** in ${area}, Hyderabad.\n\n- First *6 months FREE*\n- *₹15/day* after that\n- *0% commission*\n\nReach local vehicle owners looking for accessories, lighting, seat covers, and detailing directly. Reply "YES" to get listed!`
+        },
+        {
+          id: "welcome_dealer",
+          title: "Dealer Approved Welcome Message",
+          tag: "Onboarding",
+          text: `Welcome to *FixHalt Partner Hub*, ${shop}!\n\nYour partner account has been approved by our Admin. Sign in below to confirm your shop profile and complete your quick onboarding checklist:\n\n🔗 *Portal Link:* ${url}\n📧 *Email:* ${email}\n🔑 *Password:* ${pwd}\n\nOffer: *6 Months Free | ₹15/day after | 0% Commission*.\nNeed help? Use the Message FixHalt Admin box inside your portal!`
+        }
+      ];
+    }
+
+    // =========================================================================
+    // FIREBASE CONFIG RESOLUTION & INIT
+    // =========================================================================
+    function isPlaceholder(val) {
+      if (!val || typeof val !== "string") return true;
+      const v = val.trim();
+      return !v || v.startsWith("PASTE_") || v.includes("YOUR_API_KEY") || v.includes("YOUR_PROJECT_ID");
+    }
+
+    function resolveFirebaseConfig() {
+      // 1. External firebase-config.js file (primary for self-hosting)
+      const fileCfg = window.FIXHALT_CONFIG;
+      if (fileCfg && fileCfg.appId && String(fileCfg.appId).trim()) {
+        S.appId = String(fileCfg.appId).trim().replace(/[^a-zA-Z0-9_-]/g, "-");
+      } else if (typeof window.__app_id === "string" && window.__app_id.trim()) {
+        S.appId = window.__app_id.trim().replace(/[^a-zA-Z0-9_-]/g, "-");
+      }
+
+      if (fileCfg && fileCfg.firebaseConfig && !isPlaceholder(fileCfg.firebaseConfig.apiKey) && !isPlaceholder(fileCfg.firebaseConfig.projectId)) {
+        S.configSource = "firebase-config.js";
+        return fileCfg.firebaseConfig;
+      }
+
+      // 2. Host-injected config (e.g. preview sandbox)
+      if (typeof window.__firebase_config !== "undefined" && window.__firebase_config) {
+        try {
+          const parsed = typeof window.__firebase_config === "string" ? JSON.parse(window.__firebase_config) : window.__firebase_config;
+          if (parsed && parsed.apiKey && parsed.projectId) {
+            S.configSource = "host-injected";
+            return parsed;
+          }
+        } catch {}
+      }
+
+      // 3. Optional Quick Config stored in this browser's localStorage
+      const saved = safeGet(localStorage, "fixhalt_local_fb_config");
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.apiKey && parsed.projectId) {
+            S.configSource = "browser-quick-config";
+            return parsed;
+          }
+        } catch {}
+      }
+
+      S.configSource = "none";
+      return null;
+    }
+
+    function isTransientErr(err) {
+      const code = String(err?.code || "").toLowerCase();
+      return ["unavailable", "deadline-exceeded", "network-request-failed", "internal", "aborted"].some(k => code.includes(k));
+    }
+
+    function formatErr(err) {
+      const code = err?.code || "unknown-error";
+      const msg = err?.message || String(err);
+      return `${code}: ${msg}`;
+    }
+
+    function buildDiagnosticsText() {
+      return [
+        `FixHalt Partner Hub Diagnostics`,
+        `Time: ${new Date().toISOString()}`,
+        `Origin: ${window.location.href}`,
+        `Protocol: ${window.location.protocol}`,
+        `Config Source: ${S.configSource}`,
+        `App ID: ${S.appId}`,
+        `Project ID: ${S.projectId || "(not loaded)"}`,
+        `DB Status: ${S.dbStatus}`,
+        `Auth UID: ${S.authUid || "(none)"}`,
+        `Admin Exists: ${S.adminExists === null ? "unknown" : S.adminExists}`,
+        `Signed-In User: ${S.currentUser ? `${S.currentUser.email} (${S.currentUser.role}/${S.currentUser.status})` : "(signed out)"}`,
+        `DB Path: /artifacts/${S.appId}/public/data`,
+        `Error: ${S.dbError || "(none)"}`
+      ].join("\n");
+    }
+
+    function cleanupListeners() {
+      S.unsubs.forEach(fn => { try { fn(); } catch {} });
+      S.unsubs = [];
+      if (S.userUnsub) { try { S.userUnsub(); } catch {} S.userUnsub = null; }
+      if (S.msgUnsub) { try { S.msgUnsub(); } catch {} S.msgUnsub = null; }
+    }
+
+    async function initFirebase(isManualRetry = false) {
+      if (S.initInFlight && !isManualRetry) return;
+      S.initInFlight = true;
+      S.dbStatus = "connecting";
+      S.dbError = "";
+      updateDbStatusUI();
+
+      try {
+        const fbConfig = resolveFirebaseConfig();
+        if (!fbConfig) {
+          S.dbStatus = "config-missing";
+          S.dbError = "missing-firebase-config: Paste your Firebase keys into firebase-config.js and host this folder on Netlify/Cloudflare Pages.";
+          S.adminCheckDone = true;
+          S.initInFlight = false;
+          render();
+          return;
+        }
+
+        S.projectId = fbConfig.projectId || "";
+        if (!S.app) {
+          S.app = getApps().length ? getApps()[0] : initializeApp(fbConfig);
+        }
+        if (!S.auth) {
+          S.auth = getAuth(S.app);
+        }
+        if (!S.db) {
+          try {
+            S.db = initializeFirestore(S.app, {
+              experimentalAutoDetectLongPolling: true,
+              useFetchStreams: false
+            });
+          } catch {
+            S.db = getFirestore(S.app);
+          }
+        }
+
+        // Ensure Firebase Auth session exists before reading/writing Firestore
+        if (!S.auth.currentUser) {
+          if (typeof window.__initial_auth_token === "string" && window.__initial_auth_token.trim()) {
+            try {
+              await signInWithCustomToken(S.auth, window.__initial_auth_token.trim());
+            } catch {
+              await signInAnonymously(S.auth);
+            }
+          } else {
+            await signInAnonymously(S.auth);
+          }
+        }
+
+        S.authUid = S.auth.currentUser?.uid || "";
+        await verifyAdminExistsAndRestoreSession();
+
+        S.dbStatus = "connected";
+        S.dbError = "";
+        S.retryCount = 0;
+        S.initInFlight = false;
+        render();
+      } catch (err) {
+        S.dbStatus = "error";
+        S.dbError = formatErr(err);
+        S.initInFlight = false;
+
+        if (isTransientErr(err) && S.retryCount < 3) {
+          S.retryCount++;
+          const waitMs = 1000 * Math.pow(2, S.retryCount - 1);
+          updateDbStatusUI();
+          setTimeout(() => initFirebase(true), waitMs);
+          return;
+        }
+        render();
+      }
+    }
+
+    async function verifyAdminExistsAndRestoreSession() {
+      let exists = false;
+      try {
+        const cfgSnap = await getDoc(docRef("app_meta", "config"));
+        if (cfgSnap.exists()) {
+          S.appConfig = cfgSnap.data();
+          if (cfgSnap.data().adminInitialized === true) exists = true;
+        }
+      } catch (err) {
+        // Propagate permission-denied / network errors clearly
+        if (err?.code === "permission-denied" || isTransientErr(err)) throw err;
+      }
+
+      if (!exists) {
+        const q = query(colRef("users"), where("role", "==", "admin"), limit(1));
+        const adminSnap = await getDocs(q);
+        if (!adminSnap.empty) {
+          exists = true;
+          try {
+            await setDoc(docRef("app_meta", "config"), { adminInitialized: true }, { merge: true });
+          } catch {}
+        }
+      }
+
+      S.adminExists = exists;
+      S.adminCheckDone = true;
+
+      // Restore active user session safely if stored in sessionStorage
+      const savedUid = safeGet(sessionStorage, "fixhalt_session_uid");
+      if (savedUid && !S.currentUser) {
+        try {
+          const uSnap = await getDoc(docRef("users", savedUid));
+          if (uSnap.exists()) {
+            S.currentUser = { id: uSnap.id, ...uSnap.data() };
+            attachPostLoginListeners();
+          } else {
+            safeRemove(sessionStorage, "fixhalt_session_uid");
+          }
+        } catch {}
+      }
+    }
+
+    async function ensureStarterLeadsSeeded() {
+      if (!S.db || !S.currentUser || S.currentUser.status !== "approved") return;
+      if (S.currentUser.role !== "admin" && S.currentUser.role !== "team") return;
+      try {
+        const cfgSnap = await getDoc(docRef("app_meta", "config"));
+        if (cfgSnap.exists() && cfgSnap.data().seeded === true) return;
+        const existingLeads = await getDocs(query(colRef("leads"), limit(1)));
+        if (existingLeads.empty) {
+          const batch = writeBatch(S.db);
+          for (const g of STARTER_GARAGES) {
+            batch.set(docRef("leads", g.id), {
+              shopName: g.shopName,
+              area: g.area,
+              zone: g.zone,
+              vehicleType: g.vehicleType,
+              phone: "",
+              address: "",
+              mapsLink: "",
+              rating: "",
+              pickupDrop: false,
+              breakdown24x7: false,
+              status: "New",
+              notes: "",
+              nextFollowUp: "",
+              dealerUserId: "",
+              createdBy: "seed",
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            }, { merge: true });
+          }
+          batch.set(docRef("app_meta", "config"), { seeded: true }, { merge: true });
+          await batch.commit();
+        } else {
+          await setDoc(docRef("app_meta", "config"), { seeded: true }, { merge: true });
+        }
+      } catch (err) {
+        console.warn("Starter seed skipped:", err?.message || err);
+      }
+    }
+
+    function attachPostLoginListeners() {
+      cleanupListeners();
+      if (!S.currentUser || !S.db) return;
+
+      // Live listener for current user's own approval/permission status
+      S.userUnsub = onSnapshot(docRef("users", S.currentUser.id), (snap) => {
+        if (!snap.exists()) {
+          S.currentUser = null;
+          safeRemove(sessionStorage, "fixhalt_session_uid");
+          cleanupListeners();
+          toast("Your account was removed by Admin.", "warn");
+          render();
+          return;
+        }
+        const prevStatus = S.currentUser?.status;
+        const prevRole = S.currentUser?.role;
+        S.currentUser = { id: snap.id, ...snap.data() };
+        if (prevStatus !== S.currentUser.status || prevRole !== S.currentUser.role) {
+          if (S.currentUser.status === "approved") {
+            toast("Account approved! Welcome to FixHalt Partner Hub.", "success");
+            attachPostLoginListeners();
+          }
+          render();
+        } else if (S.currentUser.role === "dealer") {
+          // Only update subtle dealer status badges without blowing away form typing
+          updateDealerHeaderBadge();
+        }
+      });
+
+      if (S.currentUser.status !== "approved") return;
+
+      // Isolated Onboarding Dealer listeners
+      if (S.currentUser.role === "dealer") {
+        S.dealerDraft = buildDealerDraftFromUser(S.currentUser);
+        const mq = query(colRef("dealer_messages"), where("dealerUserId", "==", S.currentUser.id));
+        S.msgUnsub = onSnapshot(mq, (snap) => {
+          S.messages = snap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+          updateDealerMessagesBox();
+        });
+        return;
+      }
+
+      // Admin & Team listeners
+      ensureStarterLeadsSeeded();
+
+      const unsubLeads = onSnapshot(colRef("leads"), (snap) => {
+        S.leads = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (a.shopName || "").localeCompare(b.shopName || ""));
+        if (!S.selectedLeadId && S.leads.length) S.selectedLeadId = S.leads[0].id;
+        smartRefreshWorkspace();
+      }, (err) => {
+        S.dbError = formatErr(err);
+        updateDbStatusUI();
+      });
+      S.unsubs.push(unsubLeads);
+
+      const unsubUsers = onSnapshot(colRef("users"), (snap) => {
+        S.users = snap.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        S.adminExists = S.users.some(u => u.role === "admin");
+        smartRefreshWorkspace();
+      });
+      S.unsubs.push(unsubUsers);
+
+      if (S.currentUser.role === "admin") {
+        const unsubMsgs = onSnapshot(colRef("dealer_messages"), (snap) => {
+          S.messages = snap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          smartRefreshWorkspace();
+        });
+        S.unsubs.push(unsubMsgs);
+
+        const unsubAudit = onSnapshot(colRef("audit_logs"), (snap) => {
+          S.auditLogs = snap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+            .slice(0, 150);
+          if (S.activeTab === "approvals" && S.approvalsSubTab === "audit") {
+            smartRefreshWorkspace();
+          }
+        });
+        S.unsubs.push(unsubAudit);
+      }
+    }
+
+    function buildDealerDraftFromUser(u) {
+      const p = u.dealerProfile || {};
+      return {
+        shopName: u.shopName || p.shopName || "",
+        ownerName: u.fullName || p.ownerName || "",
+        phone: u.phone || p.phone || "",
+        area: u.area || p.area || "",
+        zone: u.zone || p.zone || "Central",
+        vehicleType: u.vehicleType || p.vehicleType || "Bike",
+        address: p.address || "",
+        mapsLink: p.mapsLink || "",
+        workingHours: p.workingHours || "9:30 AM – 8:30 PM",
+        pickupDrop: !!p.pickupDrop,
+        breakdown24x7: !!p.breakdown24x7,
+        services: p.services || "",
+        notes: p.notes || "",
+        checklist: {
+          addressConfirmed: !!p.checklist?.addressConfirmed,
+          mapsConfirmed: !!p.checklist?.mapsConfirmed,
+          hoursConfirmed: !!p.checklist?.hoursConfirmed,
+          breakdownConfirmed: !!p.checklist?.breakdownConfirmed,
+          servicesConfirmed: !!p.checklist?.servicesConfirmed
+        }
+      };
+    }
+
+    function smartRefreshWorkspace() {
+      // Never wipe text while the user is actively typing in an input inside approvals/create or tracker search
+      const active = document.activeElement;
+      const keepId = active?.id || "";
+      const selStart = active?.selectionStart;
+      const selEnd = active?.selectionEnd;
+      if (S.activeTab === "approvals" && S.approvalsSubTab === "create" && keepId && active.closest("form")) {
+        updateTopBadges();
+        return;
+      }
+      render();
+      if (keepId) {
+        const el = document.getElementById(keepId);
+        if (el) {
+          try {
+            el.focus();
+            if (typeof selStart === "number" && typeof el.setSelectionRange === "function") {
+              el.setSelectionRange(selStart, selEnd ?? selStart);
+            }
+          } catch {}
+        }
+      }
+    }
+
+    // =========================================================================
+    // AUTH HANDLERS
+    // =========================================================================
+    async function handleSignIn(e) {
+      e.preventDefault();
+      if (S.dbStatus !== "connected") {
+        toast("Database not connected yet. Check the status bar below.", "error");
+        return;
+      }
+      const email = S.signInDraft.email.trim().toLowerCase();
+      const password = S.signInDraft.password;
+      if (!email || !password) return toast("Please enter both email and password.", "warn");
+
+      const btn = document.getElementById("btn-signin-submit");
+      if (btn) { btn.disabled = true; btn.textContent = "Signing in..."; }
+
+      try {
+        const q = query(colRef("users"), where("email", "==", email), limit(1));
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          toast("No account found with that email.", "error");
+          return;
+        }
+        const docSnap = snap.docs[0];
+        const data = docSnap.data();
+        const computed = await hashPassword(password, data.salt || "");
+        if (computed !== data.passwordHash) {
+          toast("Incorrect password.", "error");
+          return;
+        }
+        S.currentUser = { id: docSnap.id, ...data };
+        safeSet(sessionStorage, "fixhalt_session_uid", docSnap.id);
+        S.signInDraft.password = "";
+        await updateDoc(docRef("users", docSnap.id), { lastLoginAt: serverTimestamp() }).catch(() => {});
+        await logAudit("LOGIN", `${data.role} signed in`, email);
+        S.activeTab = data.role === "admin" ? "overview" : "overview";
+        attachPostLoginListeners();
+        render();
+      } catch (err) {
+        toast("Sign in failed: " + formatErr(err), "error");
+      } finally {
+        const b = document.getElementById("btn-signin-submit");
+        if (b) { b.disabled = false; b.textContent = "Sign In"; }
+      }
+    }
+
+    async function handleMasterSetup(e) {
+      e.preventDefault();
+      if (S.dbStatus !== "connected") return toast("Connect to Firebase first.", "error");
+      const { fullName, email, password, confirmPassword } = S.setupDraft;
+      const cleanEmail = email.trim().toLowerCase();
+      if (!fullName.trim() || !cleanEmail) return toast("Name and email are required.", "warn");
+      if (password.length < 6) return toast("Password must be at least 6 characters.", "warn");
+      if (password !== confirmPassword) return toast("Passwords do not match.", "warn");
+
+      const btn = document.getElementById("btn-setup-submit");
+      if (btn) { btn.disabled = true; btn.textContent = "Creating Admin..."; }
+
+      try {
+        // Hard server double-check so no second Master Admin can ever be created here
+        const cfgSnap = await getDoc(docRef("app_meta", "config"));
+        const adminQuery = await getDocs(query(colRef("users"), where("role", "==", "admin"), limit(1)));
+        if ((cfgSnap.exists() && cfgSnap.data().adminInitialized === true) || !adminQuery.empty) {
+          S.adminExists = true;
+          S.authView = "signin";
+          toast("A Master Admin account already exists. Please Sign In.", "warn");
+          render();
+          return;
+        }
+
+        const salt = generateSalt();
+        const passwordHash = await hashPassword(password, salt);
+        const adminId = "admin_" + Date.now();
+        const batch = writeBatch(S.db);
+        const userDoc = {
+          fullName: fullName.trim(),
+          email: cleanEmail,
+          role: "admin",
+          status: "approved",
+          salt,
+          passwordHash,
+          createdAt: serverTimestamp(),
+          approvedAt: serverTimestamp(),
+          approvedBy: "master-setup"
+        };
+        batch.set(docRef("users", adminId), userDoc);
+        batch.set(docRef("app_meta", "config"), {
+          adminInitialized: true,
+          adminEmail: cleanEmail,
+          adminCreatedAt: serverTimestamp()
+        }, { merge: true });
+        await batch.commit();
+
+        S.adminExists = true;
+        S.setupDraft = { fullName: "", email: "", password: "", confirmPassword: "" };
+        S.currentUser = { id: adminId, ...userDoc };
+        safeSet(sessionStorage, "fixhalt_session_uid", adminId);
+        await logAudit("MASTER_ADMIN_CREATED", `Initialized Master Admin (${cleanEmail})`, cleanEmail);
+        toast("Master Admin created! Setup link is now permanently hidden.", "success");
+        attachPostLoginListeners();
+        render();
+      } catch (err) {
+        toast("Setup failed: " + formatErr(err), "error");
+      } finally {
+        const b = document.getElementById("btn-setup-submit");
+        if (b) { b.disabled = false; b.textContent = "Create Master Admin Account"; }
+      }
+    }
+
+    async function handleRequestAccess(e) {
+      e.preventDefault();
+      if (S.dbStatus !== "connected") return toast("Connect to Firebase first.", "error");
+      const d = S.reqDraft;
+      const email = d.email.trim().toLowerCase();
+      if (!d.ownerName.trim() || !email) return toast("Name and email are required.", "warn");
+      if (S.requestRole === "dealer" && (!d.shopName.trim() || !d.area.trim())) {
+        return toast("Please enter your shop name and Hyderabad area.", "warn");
+      }
+      if (d.password.length < 6) return toast("Password must be at least 6 characters.", "warn");
+      if (d.password !== d.confirmPassword) return toast("Passwords do not match.", "warn");
+
+      const btn = document.getElementById("btn-req-submit");
+      if (btn) { btn.disabled = true; btn.textContent = "Submitting..."; }
+
+      try {
+        const dup = await getDocs(query(colRef("users"), where("email", "==", email), limit(1)));
+        if (!dup.empty) {
+          toast("An account with this email already exists. Try Sign In.", "warn");
+          return;
+        }
+        const salt = generateSalt();
+        const passwordHash = await hashPassword(d.password, salt);
+        const newDoc = {
+          fullName: d.ownerName.trim(),
+          email,
+          phone: d.phone.trim(),
+          role: S.requestRole,
+          status: "pending",
+          salt,
+          passwordHash,
+          createdAt: serverTimestamp(),
+          ...(S.requestRole === "dealer" ? {
+            shopName: d.shopName.trim(),
+            area: d.area.trim(),
+            zone: d.zone,
+            vehicleType: d.vehicleType,
+            permissions: { canEditProfile: true, liveListed: false },
+            dealerProfile: {
+              shopName: d.shopName.trim(),
+              ownerName: d.ownerName.trim(),
+              phone: d.phone.trim(),
+              area: d.area.trim(),
+              zone: d.zone,
+              vehicleType: d.vehicleType,
+              address: "",
+              mapsLink: "",
+              workingHours: "9:30 AM – 8:30 PM",
+              pickupDrop: false,
+              breakdown24x7: false,
+              services: "",
+              notes: "",
+              checklist: {
+                addressConfirmed: false,
+                mapsConfirmed: false,
+                hoursConfirmed: false,
+                breakdownConfirmed: false,
+                servicesConfirmed: false
+              }
+            }
+          } : {})
+        };
+        const ref = await addDoc(colRef("users"), newDoc);
+        await logAudit("ACCESS_REQUESTED", `${S.requestRole} requested access: ${d.shopName || d.ownerName}`, email);
+        S.reqDraft = {
+          ownerName: "", shopName: "", area: "", zone: "Central",
+          vehicleType: "Bike", phone: "", email: "", password: "", confirmPassword: ""
+        };
+        S.currentUser = { id: ref.id, ...newDoc };
+        safeSet(sessionStorage, "fixhalt_session_uid", ref.id);
+        toast("Request sent! Waiting for Admin approval.", "success");
+        attachPostLoginListeners();
+        render();
+      } catch (err) {
+        toast("Request failed: " + formatErr(err), "error");
+      } finally {
+        const b = document.getElementById("btn-req-submit");
+        if (b) { b.disabled = false; b.textContent = "Submit Access Request"; }
+      }
+    }
+
+    function handleSignOut() {
+      cleanupListeners();
+      S.currentUser = null;
+      S.users = [];
+      S.leads = [];
+      S.messages = [];
+      S.auditLogs = [];
+      S.dealerDraft = null;
+      S.authView = "signin";
+      safeRemove(sessionStorage, "fixhalt_session_uid");
+      render();
+    }
+
+    // =========================================================================
+    // CSV IMPORT / EXPORT
+    // =========================================================================
+    function parseCsv(text) {
+      const rows = [];
+      let row = [];
+      let field = "";
+      let inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') { field += '"'; i++; }
+          else if (ch === '"') inQuotes = false;
+          else field += ch;
+        } else {
+          if (ch === '"') inQuotes = true;
+          else if (ch === ',') { row.push(field.trim()); field = ""; }
+          else if (ch === '\n' || (ch === '\r' && next === '\n')) {
+            if (ch === '\r') i++;
+            row.push(field.trim());
+            if (row.some(c => c !== "")) rows.push(row);
+            row = []; field = "";
+          } else if (ch === '\r') {
+            row.push(field.trim());
+            if (row.some(c => c !== "")) rows.push(row);
+            row = []; field = "";
+          } else field += ch;
+        }
+      }
+      row.push(field.trim());
+      if (row.some(c => c !== "")) rows.push(row);
+      return rows;
+    }
+
+    function csvEscape(val) {
+      const s = String(val ?? "");
+      if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    }
+
+    function exportLeadsCsv() {
+      const list = getFilteredLeads();
+      const headers = ["Shop Name", "Zone", "Area", "Vehicle Type", "Phone", "Status", "Address", "Google Maps Link", "Rating", "Pickup & Drop", "24/7 Breakdown", "Next Follow-Up", "Notes"];
+      const lines = [headers.map(csvEscape).join(",")];
+      for (const l of list) {
+        lines.push([
+          l.shopName, l.zone, l.area, l.vehicleType, l.phone, l.status,
+          l.address, l.mapsLink, l.rating,
+          l.pickupDrop ? "Yes" : "No", l.breakdown24x7 ? "Yes" : "No",
+          l.nextFollowUp || "", l.notes || ""
+        ].map(csvEscape).join(","));
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fixhalt-hyderabad-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast(`Exported ${list.length} leads to CSV.`, "success");
+    }
+
+    async function importLeadsCsvFile(file) {
+      try {
+        const text = await file.text();
+        const rows = parseCsv(text);
+        if (rows.length < 2) return toast("CSV appears empty or has no data rows.", "warn");
+        const header = rows[0].map(h => h.toLowerCase().trim());
+        const findCol = (aliases) => header.findIndex(h => aliases.some(a => h === a || h.includes(a)));
+
+        const iName = findCol(["garage name", "shop name", "business name", "vendor", "name"]);
+        const iZone = findCol(["zone"]);
+        const iArea = findCol(["area", "locality", "neighborhood"]);
+        const iType = findCol(["vehicle type", "type", "category"]);
+        const iPhone = findCol(["mobile", "phone", "contact", "whatsapp", "number"]);
+        const iStatus = findCol(["outreach status", "status"]);
+        const iAddr = findCol(["address"]);
+        const iMaps = findCol(["maps", "map link", "google maps"]);
+        const iRating = findCol(["rating"]);
+        const iFollow = findCol(["follow-up", "followup", "next follow"]);
+        const iNotes = findCol(["notes", "objection", "remarks"]);
+
+        if (iName < 0) return toast("CSV must include a 'Shop Name' or 'Garage Name' column.", "error");
+
+        let count = 0;
+        let batch = writeBatch(S.db);
+        let ops = 0;
+
+        for (let r = 1; r < rows.length; r++) {
+          const cols = rows[r];
+          const name = (cols[iName] || "").trim();
+          if (!name) continue;
+          const rawType = (iType >= 0 ? cols[iType] : "") || "Bike";
+          let vType = "Bike";
+          const tl = rawType.toLowerCase();
+          if (tl.includes("decor") || tl.includes("accessor")) vType = "Decor Shop";
+          else if (tl.includes("both") || (tl.includes("car") && tl.includes("bike"))) vType = "Car & Bike";
+          else if (tl.includes("car")) vType = "Car";
+
+          const rawStatus = (iStatus >= 0 ? cols[iStatus] : "") || "New";
+          const status = LEAD_STATUSES.find(s => s.toLowerCase() === rawStatus.toLowerCase()) || "New";
+
+          const ref = doc(colRef("leads"));
+          batch.set(ref, {
+            shopName: name,
+            zone: (iZone >= 0 && cols[iZone]) ? cols[iZone].trim() : "Central",
+            area: (iArea >= 0 && cols[iArea]) ? cols[iArea].trim() : "",
+            vehicleType: vType,
+            phone: (iPhone >= 0 && cols[iPhone]) ? cols[iPhone].trim() : "",
+            status,
+            address: (iAddr >= 0 && cols[iAddr]) ? cols[iAddr].trim() : "",
+            mapsLink: (iMaps >= 0 && cols[iMaps]) ? cols[iMaps].trim() : "",
+            rating: (iRating >= 0 && cols[iRating]) ? cols[iRating].trim() : "",
+            nextFollowUp: (iFollow >= 0 && cols[iFollow]) ? cols[iFollow].trim() : "",
+            notes: (iNotes >= 0 && cols[iNotes]) ? cols[iNotes].trim() : "",
+            pickupDrop: false,
+            breakdown24x7: false,
+            dealerUserId: "",
+            createdBy: S.currentUser?.email || "csv",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          count++; ops++;
+          if (ops >= 400) {
+            await batch.commit();
+            batch = writeBatch(S.db);
+            ops = 0;
+          }
+        }
+        if (ops > 0) await batch.commit();
+        await logAudit("CSV_IMPORT", `Imported ${count} leads from ${file.name}`);
+        toast(`Imported ${count} leads into Firebase!`, "success");
+      } catch (err) {
+        toast("CSV import failed: " + formatErr(err), "error");
+      }
+    }
+
+    // =========================================================================
+    // FILTERING & METRICS
+    // =========================================================================
+    function getFilteredLeads() {
+      const f = S.filters;
+      const q = f.search.trim().toLowerCase();
+      return S.leads.filter(l => {
+        if (f.zone !== "All" && l.zone !== f.zone) return false;
+        if (f.area !== "All" && l.area !== f.area) return false;
+        if (f.type !== "All" && l.vehicleType !== f.type) return false;
+        if (f.status !== "All" && l.status !== f.status) return false;
+        if (q) {
+          const hay = `${l.shopName} ${l.area} ${l.zone} ${l.phone} ${l.notes} ${l.vehicleType}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function getFollowUpQueue() {
+      return S.leads.filter(l => {
+        if (l.status === "Follow-Up" || l.status === "Interested") return true;
+        if (l.status === "Contacted") {
+          const h = hoursAgo(l.lastContactedAt || l.updatedAt);
+          return h !== null && h >= 48;
+        }
+        return false;
+      });
+    }
+
+    function getPendingCounts() {
+      const pendingDealers = S.users.filter(u => u.role === "dealer" && u.status === "pending").length;
+      const pendingTeam = S.users.filter(u => u.role === "team" && u.status === "pending").length;
+      const openMsgs = S.messages.filter(m => !m.resolved).length;
+      return { pendingDealers, pendingTeam, total: pendingDealers + pendingTeam, openMsgs };
+    }
+
+    function findLinkedDealer(lead) {
+      if (lead.dealerUserId) {
+        const byId = S.users.find(u => u.id === lead.dealerUserId);
+        if (byId) return byId;
+      }
+      return S.users.find(u => u.role === "dealer" && u.shopName && u.shopName.toLowerCase() === (lead.shopName || "").toLowerCase());
+    }
+
+    // =========================================================================
+    // MODALS (Leads, Grant Access, Nominate, Reset Password, Welcome)
+    // =========================================================================
+    function openLeadModal(lead = null) {
+      const isEdit = !!lead;
+      const l = lead || {
+        shopName: "", zone: "Central", area: "", vehicleType: "Bike",
+        phone: "", status: "New", address: "", mapsLink: "", rating: "",
+        pickupDrop: false, breakdown24x7: false, nextFollowUp: "", notes: ""
+      };
+      openModal(`
+        <form id="lead-modal-form" class="p-6">
+          <div class="flex items-center justify-between pb-4 border-b border-slate-100">
+            <h3 class="text-lg font-bold text-slate-900">${isEdit ? "Edit Lead" : "Add Garage / Decor Shop"}</h3>
+            <button type="button" data-modal-close class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg">${ICONS.x}</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 text-sm">
+            <div class="sm:col-span-2">
+              <label class="block font-medium text-slate-700 mb-1">Shop / Garage Name *</label>
+              <input name="shopName" required value="${esc(l.shopName)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 outline-none" placeholder="e.g. Sri Sai Auto Works" />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Zone</label>
+              <select name="zone" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:border-brand-500 outline-none">
+                ${ZONES.map(z => `<option ${l.zone === z ? "selected" : ""}>${esc(z)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Area / Locality *</label>
+              <input name="area" required value="${esc(l.area)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="e.g. Amberpet, Ameerpet, Nagole" />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Vehicle Type</label>
+              <select name="vehicleType" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:border-brand-500 outline-none">
+                ${VEHICLE_TYPES.map(t => `<option ${l.vehicleType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Phone / WhatsApp</label>
+              <input name="phone" value="${esc(l.phone)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="10-digit mobile number" />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Status</label>
+              <select name="status" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:border-brand-500 outline-none">
+                ${LEAD_STATUSES.map(st => `<option ${l.status === st ? "selected" : ""}>${esc(st)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Next Follow-Up Date</label>
+              <input name="nextFollowUp" type="date" value="${esc(l.nextFollowUp || "")}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block font-medium text-slate-700 mb-1">Address</label>
+              <input name="address" value="${esc(l.address || "")}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="Street / landmark in Hyderabad" />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Google Maps Link</label>
+              <input name="mapsLink" value="${esc(l.mapsLink || "")}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="https://maps.google.com/..." />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Google Rating</label>
+              <input name="rating" value="${esc(l.rating || "")}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="e.g. 4.4" />
+            </div>
+            <div class="sm:col-span-2 flex flex-wrap gap-5 pt-1">
+              <label class="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input type="checkbox" name="pickupDrop" ${l.pickupDrop ? "checked" : ""} class="rounded border-slate-300 text-brand-500" /> Pickup & Drop available
+              </label>
+              <label class="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input type="checkbox" name="breakdown24x7" ${l.breakdown24x7 ? "checked" : ""} class="rounded border-slate-300 text-brand-500" /> 24/7 Breakdown service
+              </label>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block font-medium text-slate-700 mb-1">Notes / Objections</label>
+              <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="Owner name, best time to call, objections...">${esc(l.notes || "")}</textarea>
+            </div>
+          </div>
+          <div class="mt-6 flex items-center justify-end gap-2.5">
+            <button type="button" data-modal-close class="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" class="px-4 py-2 text-sm font-semibold rounded-lg bg-brand-500 hover:bg-brand-600 text-white">${isEdit ? "Save Changes" : "Add Lead"}</button>
+          </div>
+        </form>
+      `, "max-w-xl");
+
+      document.getElementById("lead-modal-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          shopName: fd.get("shopName").trim(),
+          zone: fd.get("zone"),
+          area: fd.get("area").trim(),
+          vehicleType: fd.get("vehicleType"),
+          phone: fd.get("phone").trim(),
+          status: fd.get("status"),
+          nextFollowUp: fd.get("nextFollowUp") || "",
+          address: fd.get("address").trim(),
+          mapsLink: fd.get("mapsLink").trim(),
+          rating: fd.get("rating").trim(),
+          pickupDrop: !!fd.get("pickupDrop"),
+          breakdown24x7: !!fd.get("breakdown24x7"),
+          notes: fd.get("notes").trim(),
+          updatedAt: serverTimestamp()
+        };
+        if (payload.status === "Contacted" || payload.status === "Interested" || payload.status === "Follow-Up") {
+          payload.lastContactedAt = serverTimestamp();
+        }
+        try {
+          if (isEdit) {
+            await updateDoc(docRef("leads", lead.id), payload);
+            toast("Lead updated.", "success");
+          } else {
+            payload.dealerUserId = "";
+            payload.createdBy = S.currentUser.email;
+            payload.createdAt = serverTimestamp();
+            await addDoc(colRef("leads"), payload);
+            await logAudit("LEAD_ADDED", `Added ${payload.shopName} (${payload.area})`);
+            toast("Lead added to Master Tracker.", "success");
+          }
+          closeModal();
+        } catch (err) {
+          toast("Save failed: " + formatErr(err), "error");
+        }
+      });
+    }
+
+    function openGrantOrNominateModal(lead, isAdminMode) {
+      const genPwd = generateStrongPassword();
+      openModal(`
+        <form id="grant-form" class="p-6">
+          <div class="flex items-center justify-between pb-4 border-b border-slate-100">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">${isAdminMode ? "Grant Dealer Portal Access" : "Nominate Dealer for Approval"}</h3>
+              <p class="text-xs text-slate-500 mt-0.5">${esc(lead.shopName)} · ${esc(lead.area)}</p>
+            </div>
+            <button type="button" data-modal-close class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg">${ICONS.x}</button>
+          </div>
+          <div class="space-y-3 mt-4 text-sm">
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Owner / Contact Name *</label>
+              <input name="fullName" required class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="e.g. Ramesh Goud" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">Login Email *</label>
+                <input name="email" type="email" required class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="owner@gmail.com" />
+              </div>
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">Phone / WhatsApp</label>
+                <input name="phone" value="${esc(lead.phone || "")}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" placeholder="10-digit mobile" />
+              </div>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">${isAdminMode ? "Temporary Password *" : "Suggested Password *"}</label>
+              <div class="flex gap-2">
+                <input id="grant-pwd-input" name="password" required value="${esc(genPwd)}" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm focus:border-brand-500 outline-none" />
+                <button type="button" id="btn-grant-gen" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 hover:bg-slate-50">Regenerate</button>
+              </div>
+            </div>
+            ${isAdminMode ? `
+              <label class="inline-flex items-center gap-2 text-slate-700 pt-1">
+                <input type="checkbox" name="liveListed" checked class="rounded border-slate-300 text-brand-500" /> Mark shop as Live Listed on FixHalt
+              </label>
+            ` : `
+              <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                This creates a <strong>Pending</strong> dealer request. The Master Admin will review and click Approve.
+              </p>
+            `}
+          </div>
+          <div class="mt-6 flex justify-end gap-2.5">
+            <button type="button" data-modal-close class="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" class="px-4 py-2 text-sm font-semibold rounded-lg bg-brand-500 hover:bg-brand-600 text-white">
+              ${isAdminMode ? "Approve & Create Portal Login" : "Submit Nomination"}
+            </button>
+          </div>
+        </form>
+      `, "max-w-lg");
+
+      document.getElementById("btn-grant-gen").addEventListener("click", () => {
+        document.getElementById("grant-pwd-input").value = generateStrongPassword();
+      });
+
+      document.getElementById("grant-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const email = fd.get("email").trim().toLowerCase();
+        const password = fd.get("password");
+        const phone = fd.get("phone").trim();
+        const fullName = fd.get("fullName").trim();
+        const liveListed = !!fd.get("liveListed");
+
+        try {
+          const dup = await getDocs(query(colRef("users"), where("email", "==", email), limit(1)));
+          if (!dup.empty) return toast("An account with that email already exists.", "warn");
+          const salt = generateSalt();
+          const passwordHash = await hashPassword(password, salt);
+          const uDoc = {
+            fullName,
+            email,
+            phone,
+            role: "dealer",
+            status: isAdminMode ? "approved" : "pending",
+            shopName: lead.shopName,
+            area: lead.area,
+            zone: lead.zone,
+            vehicleType: lead.vehicleType,
+            linkedLeadId: lead.id,
+            nominatedBy: S.currentUser.email,
+            salt,
+            passwordHash,
+            permissions: { canEditProfile: true, liveListed: isAdminMode ? liveListed : false },
+            dealerProfile: {
+              shopName: lead.shopName,
+              ownerName: fullName,
+              phone,
+              area: lead.area,
+              zone: lead.zone,
+              vehicleType: lead.vehicleType,
+              address: lead.address || "",
+              mapsLink: lead.mapsLink || "",
+              workingHours: "9:30 AM – 8:30 PM",
+              pickupDrop: !!lead.pickupDrop,
+              breakdown24x7: !!lead.breakdown24x7,
+              services: "",
+              notes: lead.notes || "",
+              checklist: { addressConfirmed: false, mapsConfirmed: false, hoursConfirmed: false, breakdownConfirmed: false, servicesConfirmed: false }
+            },
+            createdAt: serverTimestamp(),
+            ...(isAdminMode ? { approvedAt: serverTimestamp(), approvedBy: S.currentUser.email } : {})
+          };
+          const ref = await addDoc(colRef("users"), uDoc);
+          await updateDoc(docRef("leads", lead.id), {
+            dealerUserId: ref.id,
+            ...(phone && !lead.phone ? { phone } : {}),
+            ...(isAdminMode ? { status: "Onboarded" } : {}),
+            updatedAt: serverTimestamp()
+          });
+          await logAudit(
+            isAdminMode ? "DEALER_GRANTED_ACCESS" : "DEALER_NOMINATED",
+            `${lead.shopName} (${email})`
+          );
+          if (isAdminMode) {
+            S.lastWelcomeCreds = { shopName: lead.shopName, email, password, phone };
+            S.scriptTempPassword = password;
+            S.selectedLeadId = lead.id;
+            showWelcomeCredsModal({ shopName: lead.shopName, email, password, phone });
+          } else {
+            closeModal();
+            toast("Dealer nominated for Admin approval!", "success");
+          }
+        } catch (err) {
+          toast("Action failed: " + formatErr(err), "error");
+        }
+      });
+    }
+
+    function showWelcomeCredsModal({ shopName, email, password, phone }) {
+      const url = getLoginUrl();
+      const msgEn = `Welcome to FixHalt Partner Hub, ${shopName}!\n\nPortal Link: ${url}\nEmail: ${email}\nPassword: ${password}\n\nOffer: 6 Months Free | ₹15/day after | 0% Commission.`;
+      const msgTe = `Welcome to FixHalt Partner Hub, ${shopName}!\n\nMee partner portal ready ayyindi:\nPortal Link: ${url}\nEmail: ${email}\nPassword: ${password}\n\nOffer: 6 Months Free | ₹15/day tarvata | 0% Commission.`;
+      const waEn = buildWaLink(phone, msgEn);
+      const waTe = buildWaLink(phone, msgTe);
+
+      openModal(`
+        <div class="p-6">
+          <div class="flex items-start justify-between">
+            <div>
+              <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">${ICONS.check} Account Ready</span>
+              <h3 class="text-lg font-bold text-slate-900 mt-2">Share Dealer Login Details</h3>
+            </div>
+            <button data-modal-close class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg">${ICONS.x}</button>
+          </div>
+          <div class="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm space-y-1.5 font-mono">
+            <div><span class="text-slate-500 font-sans">Shop:</span> <strong>${esc(shopName)}</strong></div>
+            <div><span class="text-slate-500 font-sans">Portal:</span> <span class="break-all">${esc(url)}</span></div>
+            <div><span class="text-slate-500 font-sans">Email:</span> <strong>${esc(email)}</strong></div>
+            <div><span class="text-slate-500 font-sans">Password:</span> <strong class="text-brand-600">${esc(password)}</strong></div>
+          </div>
+          <div class="mt-5 flex flex-wrap gap-2">
+            <button id="btn-copy-creds-en" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 inline-flex items-center gap-1.5">${ICONS.copy} Copy (English)</button>
+            <button id="btn-copy-creds-te" class="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5">${ICONS.copy} Copy (Tenglish)</button>
+            ${waEn ? `<a href="${esc(waEn)}" target="_blank" rel="noopener" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 inline-flex items-center gap-1.5">${ICONS.chat} WhatsApp (EN)</a>` : ""}
+            ${waTe ? `<a href="${esc(waTe)}" target="_blank" rel="noopener" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5">${ICONS.chat} WhatsApp (TE)</a>` : ""}
+          </div>
+          <div class="mt-5 flex justify-end">
+            <button data-modal-close class="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Done</button>
+          </div>
+        </div>
+      `, "max-w-lg");
+      document.getElementById("btn-copy-creds-en").addEventListener("click", () => copyText(msgEn, "English welcome copied!"));
+      document.getElementById("btn-copy-creds-te").addEventListener("click", () => copyText(msgTe, "Tenglish welcome copied!"));
+    }
+
+    function openResetPasswordModal(user) {
+      const gen = generateStrongPassword();
+      openModal(`
+        <form id="reset-pwd-form" class="p-6">
+          <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+            <h3 class="text-lg font-bold text-slate-900">Reset Password</h3>
+            <button type="button" data-modal-close class="p-1.5 text-slate-400 hover:text-slate-700">${ICONS.x}</button>
+          </div>
+          <p class="text-sm text-slate-600 mt-3">Set a new password for <strong>${esc(user.fullName || user.email)}</strong> (${esc(user.email)}).</p>
+          <div class="mt-4 flex gap-2">
+            <input id="reset-pwd-val" name="password" required minlength="6" value="${esc(gen)}" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm outline-none focus:border-brand-500" />
+            <button type="button" id="btn-reset-gen" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 hover:bg-slate-50">Generate</button>
+          </div>
+          <div class="mt-6 flex justify-end gap-2">
+            <button type="button" data-modal-close class="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" class="px-4 py-2 text-sm font-semibold rounded-lg bg-brand-500 hover:bg-brand-600 text-white">Save New Password</button>
+          </div>
+        </form>
+      `, "max-w-md");
+      document.getElementById("btn-reset-gen").addEventListener("click", () => {
+        document.getElementById("reset-pwd-val").value = generateStrongPassword();
+      });
+      document.getElementById("reset-pwd-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const password = new FormData(e.target).get("password");
+        try {
+          const salt = generateSalt();
+          const passwordHash = await hashPassword(password, salt);
+          await updateDoc(docRef("users", user.id), { salt, passwordHash, passwordResetAt: serverTimestamp() });
+          await logAudit("PASSWORD_RESET", `Reset password for ${user.email}`);
+          showWelcomeCredsModal({
+            shopName: user.shopName || user.fullName || user.email,
+            email: user.email,
+            password,
+            phone: user.phone || ""
+          });
+        } catch (err) {
+          toast("Password reset failed: " + formatErr(err), "error");
+        }
+      });
+    }
+
+    // =========================================================================
+    // RENDER: DB STATUS BAR
+    // =========================================================================
+    function renderDbStatusBar() {
+      let dot = "bg-amber-400 animate-pulse";
+      let label = "Connecting to Firebase...";
+      let textColor = "text-slate-600";
+      if (S.dbStatus === "connected") {
+        dot = "bg-emerald-500";
+        label = "DB Connected";
+        textColor = "text-emerald-700";
+      } else if (S.dbStatus === "config-missing") {
+        dot = "bg-amber-500";
+        label = "Setup Required: missing-firebase-config";
+        textColor = "text-amber-800";
+      } else if (S.dbStatus === "error") {
+        dot = "bg-rose-500";
+        label = `DB Error: ${S.dbError.split(":")[0]}`;
+        textColor = "text-rose-700";
+      }
+
+      return `
+        <div id="db-status-bar" class="mt-5 pt-4 border-t border-slate-100 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 font-semibold ${textColor}">
+              <span class="w-2 h-2 rounded-full ${dot}"></span>
+              ${esc(label)}
+            </span>
+            <span class="font-mono text-[11px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded">app: ${esc(S.appId)}</span>
+          </div>
+          ${S.dbStatus === "error" ? `
+            <p class="mt-2 font-mono text-[11px] text-rose-600 break-words">${esc(S.dbError)}</p>
+            <div class="mt-2.5 flex flex-wrap gap-2">
+              <button type="button" data-action="reconnect" class="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold hover:bg-slate-800">Reconnect</button>
+              <button type="button" data-action="copy-diag" class="px-2.5 py-1 rounded border border-slate-300 text-slate-700 font-medium hover:bg-slate-50">Copy Diagnostics</button>
+            </div>
+          ` : ""}
+          ${S.dbStatus === "config-missing" ? `
+            <p class="mt-2 text-slate-600 leading-relaxed">
+              Edit <code class="font-mono bg-slate-100 px-1 rounded">firebase-config.js</code> with your free Firebase Web App keys, then deploy this entire folder to <strong>Netlify</strong> or <strong>Cloudflare Pages</strong>.
+            </p>
+            <div class="mt-2.5 flex flex-wrap gap-2">
+              <button type="button" data-action="toggle-quick-cfg" class="px-2.5 py-1 rounded bg-brand-500 text-white font-semibold hover:bg-brand-600">${S.showQuickConfig ? "Hide" : "Quick Test Config"}</button>
+              <button type="button" data-action="reconnect" class="px-2.5 py-1 rounded border border-slate-300 text-slate-700 font-medium hover:bg-slate-50">Retry</button>
+              <button type="button" data-action="copy-diag" class="px-2.5 py-1 rounded border border-slate-300 text-slate-700 font-medium hover:bg-slate-50">Copy Diagnostics</button>
+            </div>
+            ${S.showQuickConfig ? `
+              <div class="mt-3 p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                <p class="text-[11px] text-slate-600">Optional: paste your Firebase config JSON (saved only in this browser to test quickly):</p>
+                <textarea id="quick-cfg-input" rows="4" class="w-full p-2 font-mono text-[11px] rounded border border-slate-300 focus:border-brand-500 outline-none" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+                <div class="flex gap-2">
+                  <button type="button" data-action="save-quick-cfg" class="px-3 py-1 rounded bg-slate-900 text-white font-semibold hover:bg-slate-800">Save & Connect</button>
+                  <button type="button" data-action="clear-quick-cfg" class="px-3 py-1 rounded border border-slate-300 text-slate-600 hover:bg-white">Clear</button>
+                </div>
+              </div>
+            ` : ""}
+          ` : ""}
+        </div>
+      `;
+    }
+
+    function updateDbStatusUI() {
+      const el = document.getElementById("db-status-bar");
+      if (el) el.outerHTML = renderDbStatusBar();
+    }
+
+    // =========================================================================
+    // RENDER: AUTH GATE (Sign In default, Request Access, One-Time Setup)
+    // =========================================================================
+    function renderAuthGate() {
+      const showSetupLink = S.dbStatus === "connected" && S.adminCheckDone && S.adminExists === false && S.authView === "signin";
+      return `
+        <div class="min-h-screen auth-bg flex flex-col items-center justify-center px-4 py-10">
+          <div class="text-center mb-6">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-brand-500 text-white shadow-lg shadow-brand-500/30 mb-3">
+              ${ICONS.wrench}
+            </div>
+            <h1 class="text-2xl font-extrabold text-white tracking-tight">FixHalt <span class="text-brand-400">Partner Hub</span></h1>
+            <p class="text-sm text-slate-400 mt-1">Hyderabad Vendor Outreach CRM &amp; Onboarding Portal</p>
+          </div>
+
+          ${S.isFileProtocol ? `
+            <div class="w-full max-w-md mb-4 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-100 px-4 py-3 text-xs leading-relaxed">
+              <strong>Opened locally (<code>file://</code>):</strong> Firebase Auth won't run properly from Downloads. Upload this entire folder to <strong>Netlify Drop</strong> or <strong>Cloudflare Pages</strong> to get a working shareable <code>https://</code> link.
+            </div>
+          ` : ""}
+
+          <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200/80 overflow-hidden">
+            ${S.authView !== "setup" ? `
+              <div class="grid grid-cols-2 border-b border-slate-200 text-sm font-semibold">
+                <button type="button" data-action="auth-tab" data-tab="signin" class="py-3.5 transition ${S.authView === "signin" ? "text-brand-600 border-b-2 border-brand-500 bg-brand-50/40" : "text-slate-500 hover:text-slate-800"}">Sign In</button>
+                <button type="button" data-action="auth-tab" data-tab="request" class="py-3.5 transition ${S.authView === "request" ? "text-brand-600 border-b-2 border-brand-500 bg-brand-50/40" : "text-slate-500 hover:text-slate-800"}">Request Access</button>
+              </div>
+            ` : `
+              <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <h2 class="text-sm font-bold">One-Time Master Admin Setup</h2>
+                  <p class="text-[11px] text-slate-400">Hides permanently once created</p>
+                </div>
+                <button type="button" data-action="auth-tab" data-tab="signin" class="text-xs text-brand-400 hover:underline">Back to Sign In</button>
+              </div>
+            `}
+
+            <div class="p-6">
+              ${S.authView === "signin" ? `
+                <form id="signin-form" class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+                    <input id="si-email" type="email" required value="${esc(S.signInDraft.email)}" placeholder="you@fixhalt.com"
+                      class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+                    <div class="relative">
+                      <input id="si-password" type="${S.showPw.si ? "text" : "password"}" required value="${esc(S.signInDraft.password)}" placeholder="Enter your password"
+                        class="w-full px-3.5 py-2.5 pr-10 text-sm rounded-xl border border-slate-300 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none" />
+                      <button type="button" data-action="toggle-pw" data-key="si" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">${S.showPw.si ? ICONS.eyeOff : ICONS.eye}</button>
+                    </div>
+                  </div>
+                  <button id="btn-signin-submit" type="submit" class="w-full py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold shadow-sm transition">
+                    Sign In
+                  </button>
+                </form>
+                ${showSetupLink ? `
+                  <div class="mt-4 text-center">
+                    <button type="button" data-action="auth-tab" data-tab="setup" class="text-xs font-semibold text-brand-600 hover:text-brand-700 underline underline-offset-2">
+                      First time here? Create Master Admin Account
+                    </button>
+                  </div>
+                ` : ""}
+              ` : ""}
+
+              ${S.authView === "setup" ? `
+                <form id="setup-form" class="space-y-3.5">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Full Name</label>
+                    <input id="su-name" required value="${esc(S.setupDraft.fullName)}" placeholder="Your name" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Admin Email</label>
+                    <input id="su-email" type="email" required value="${esc(S.setupDraft.email)}" placeholder="admin@fixhalt.com" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div class="grid grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+                      <input id="su-pass" type="password" required minlength="6" value="${esc(S.setupDraft.password)}" placeholder="Min 6 chars" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm</label>
+                      <input id="su-confirm" type="password" required minlength="6" value="${esc(S.setupDraft.confirmPassword)}" placeholder="Repeat" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                  </div>
+                  <button id="btn-setup-submit" type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition">
+                    Create Master Admin Account
+                  </button>
+                </form>
+              ` : ""}
+
+              ${S.authView === "request" ? `
+                <div class="grid grid-cols-2 gap-2.5 mb-4">
+                  <button type="button" data-action="req-role" data-role="dealer" class="p-3 rounded-xl border text-left transition ${S.requestRole === "dealer" ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500" : "border-slate-200 hover:bg-slate-50"}">
+                    <div class="text-xs font-bold text-slate-900">Onboarding Dealer</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Garage / Decor Shop</div>
+                  </button>
+                  <button type="button" data-action="req-role" data-role="team" class="p-3 rounded-xl border text-left transition ${S.requestRole === "team" ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500" : "border-slate-200 hover:bg-slate-50"}">
+                    <div class="text-xs font-bold text-slate-900">Team Member</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Outreach Staff</div>
+                  </button>
+                </div>
+                <form id="req-form" class="space-y-3 text-sm">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">${S.requestRole === "dealer" ? "Owner Name *" : "Full Name *"}</label>
+                    <input id="rq-owner" required value="${esc(S.reqDraft.ownerName)}" placeholder="Your name" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                  </div>
+                  ${S.requestRole === "dealer" ? `
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Shop / Garage Name *</label>
+                      <input id="rq-shop" required value="${esc(S.reqDraft.shopName)}" placeholder="e.g. Kiran Auto Garage" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Hyderabad Area *</label>
+                        <input id="rq-area" required value="${esc(S.reqDraft.area)}" placeholder="e.g. Amberpet" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                      </div>
+                      <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Zone</label>
+                        <select id="rq-zone" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white outline-none">
+                          ${ZONES.map(z => `<option ${S.reqDraft.zone === z ? "selected" : ""}>${esc(z)}</option>`).join("")}
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Shop Type</label>
+                      <select id="rq-type" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white outline-none">
+                        ${VEHICLE_TYPES.map(t => `<option ${S.reqDraft.vehicleType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                      </select>
+                    </div>
+                  ` : ""}
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+                      <input id="rq-email" type="email" required value="${esc(S.reqDraft.email)}" placeholder="name@gmail.com" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Phone / WhatsApp</label>
+                      <input id="rq-phone" value="${esc(S.reqDraft.phone)}" placeholder="10-digit mobile" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Password *</label>
+                      <input id="rq-pass" type="password" required minlength="6" value="${esc(S.reqDraft.password)}" placeholder="Min 6 chars" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm *</label>
+                      <input id="rq-confirm" type="password" required minlength="6" value="${esc(S.reqDraft.confirmPassword)}" placeholder="Repeat" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                    </div>
+                  </div>
+                  <button id="btn-req-submit" type="submit" class="w-full py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold transition">
+                    Submit Access Request
+                  </button>
+                </form>
+              ` : ""}
+
+              ${renderDbStatusBar()}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // RENDER: WAITING / REJECTED / REVOKED GATE
+    // =========================================================================
+    function renderStatusGate() {
+      const u = S.currentUser;
+      const isPending = u.status === "pending";
+      return `
+        <div class="min-h-screen auth-bg flex items-center justify-center p-4">
+          <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8 text-center">
+            <div class="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4 ${isPending ? "bg-amber-100 text-amber-600" : "bg-rose-100 text-rose-600"}">
+              ${isPending ? `<span class="w-3 h-3 rounded-full bg-amber-500 animate-ping"></span>` : ICONS.shield}
+            </div>
+            <span class="inline-flex text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${statusBadge(u.status)}">${esc(u.status)}</span>
+            <h2 class="text-xl font-extrabold text-slate-900 mt-3">
+              ${isPending ? "Waiting for Admin Approval" : u.status === "rejected" ? "Access Request Declined" : "Access Revoked"}
+            </h2>
+            <p class="text-sm text-slate-600 mt-2 leading-relaxed">
+              ${isPending
+                ? `Hi <strong>${esc(u.fullName || u.email)}</strong>${u.shopName ? ` (${esc(u.shopName)})` : ""}, your ${u.role === "dealer" ? "Onboarding Dealer" : "Team Member"} request is live. This screen will unlock automatically the instant the FixHalt Admin clicks <strong>Approve</strong>.`
+                : `Your account (${esc(u.email)}) currently does not have access. Please contact the FixHalt Admin on WhatsApp if you believe this is a mistake.`
+              }
+            </p>
+            <div class="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <span>${esc(u.email)}</span>
+              <button data-action="signout" class="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-rose-600">${ICONS.logout} Sign Out</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // RENDER: ISOLATED ONBOARDING DEALER PORTAL
+    // =========================================================================
+    function renderDealerMessagesInner() {
+      if (!S.messages.length) {
+        return `<p class="text-xs text-slate-500 py-4 text-center">No messages yet. Ask the FixHalt Admin anything about your listing or onboarding below!</p>`;
+      }
+      return S.messages.map(m => `
+        <div class="rounded-xl p-3 text-sm ${m.sender === "admin" ? "bg-brand-50 border border-brand-200 ml-4" : "bg-slate-50 border border-slate-200 mr-4"}">
+          <div class="flex items-center justify-between text-[11px] font-semibold mb-1">
+            <span class="${m.sender === "admin" ? "text-brand-700" : "text-slate-600"}">${m.sender === "admin" ? "FixHalt Admin" : "You"}</span>
+            <span class="text-slate-400 font-normal">${formatDateTime(m.createdAt)}</span>
+          </div>
+          <p class="text-slate-800 whitespace-pre-wrap leading-relaxed">${esc(m.text)}</p>
+        </div>
+      `).join("");
+    }
+
+    function updateDealerMessagesBox() {
+      const box = document.getElementById("dealer-msg-list");
+      if (box) box.innerHTML = renderDealerMessagesInner();
+    }
+
+    function updateDealerHeaderBadge() {
+      const liveBadge = document.getElementById("dealer-live-badge");
+      if (liveBadge && S.currentUser) {
+        const live = !!S.currentUser.permissions?.liveListed;
+        liveBadge.className = `inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full ${live ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-amber-500/20 text-amber-200 border border-amber-400/30"}`;
+        liveBadge.textContent = live ? "Live Listed on FixHalt" : "Onboarding in Progress";
+      }
+    }
+
+    function renderDealerPortal() {
+      const u = S.currentUser;
+      const d = S.dealerDraft || buildDealerDraftFromUser(u);
+      S.dealerDraft = d;
+      const canEdit = u.permissions?.canEditProfile !== false;
+      const isLive = !!u.permissions?.liveListed;
+      const doneCount = CHECKLIST_ITEMS.filter(it => d.checklist?.[it.key]).length;
+      const pct = Math.round((doneCount / CHECKLIST_ITEMS.length) * 100);
+
+      return `
+        <div class="min-h-screen bg-slate-50">
+          <header class="bg-slatebg text-white sticky top-0 z-30 border-b border-slate-800">
+            <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-brand-500 flex items-center justify-center shrink-0">${ICONS.wrench}</div>
+                <div class="min-w-0">
+                  <div class="font-extrabold text-sm sm:text-base truncate">${esc(u.shopName || "FixHalt Partner Portal")}</div>
+                  <div class="text-[11px] text-slate-400 truncate">${esc(u.email)}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2.5 shrink-0">
+                <span id="dealer-live-badge" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full ${isLive ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30" : "bg-amber-500/20 text-amber-200 border border-amber-400/30"}">
+                  ${isLive ? "Live Listed on FixHalt" : "Onboarding in Progress"}
+                </span>
+                <button data-action="signout" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold">${ICONS.logout} Sign Out</button>
+              </div>
+            </div>
+          </header>
+
+          <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+            <!-- Partner Offer Banner -->
+            <div class="rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-brand-700 text-white p-6 shadow-md flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div>
+                <span class="text-[11px] font-bold uppercase tracking-wider text-brand-200">FixHalt Founding Partner Plan</span>
+                <h2 class="text-xl sm:text-2xl font-extrabold mt-1">Welcome, ${esc(u.shopName || u.fullName)}!</h2>
+                <p class="text-sm text-slate-200 mt-1">Complete your shop profile &amp; checklist so nearby Hyderabad customers can reach your workshop directly.</p>
+              </div>
+              <div class="grid grid-cols-3 gap-2.5 text-center shrink-0">
+                <div class="bg-white/10 backdrop-blur rounded-xl px-3.5 py-2.5 border border-white/15">
+                  <div class="text-lg font-extrabold text-brand-300">6 Mo</div>
+                  <div class="text-[10px] text-slate-200">Free Trial</div>
+                </div>
+                <div class="bg-white/10 backdrop-blur rounded-xl px-3.5 py-2.5 border border-white/15">
+                  <div class="text-lg font-extrabold text-white">₹15</div>
+                  <div class="text-[10px] text-slate-200">Per Day After</div>
+                </div>
+                <div class="bg-white/10 backdrop-blur rounded-xl px-3.5 py-2.5 border border-white/15">
+                  <div class="text-lg font-extrabold text-emerald-300">0%</div>
+                  <div class="text-[10px] text-slate-200">Commission</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <!-- Editable Shop Profile -->
+              <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+                <div class="flex items-center justify-between mb-4">
+                  <h3 class="text-base font-bold text-slate-900">Your Shop Profile</h3>
+                  ${!canEdit ? `<span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">Read-Only (Locked by Admin)</span>` : `<span class="text-xs font-semibold text-emerald-700">Editing Enabled</span>`}
+                </div>
+                <form id="dealer-profile-form" class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Shop Name</label>
+                    <input name="shopName" ${!canEdit ? "disabled" : ""} value="${esc(d.shopName)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Owner Name</label>
+                    <input name="ownerName" ${!canEdit ? "disabled" : ""} value="${esc(d.ownerName)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Phone / WhatsApp</label>
+                    <input name="phone" ${!canEdit ? "disabled" : ""} value="${esc(d.phone)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Shop Type</label>
+                    <select name="vehicleType" ${!canEdit ? "disabled" : ""} class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 outline-none">
+                      ${VEHICLE_TYPES.map(t => `<option ${d.vehicleType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Area</label>
+                    <input name="area" ${!canEdit ? "disabled" : ""} value="${esc(d.area)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Zone</label>
+                    <select name="zone" ${!canEdit ? "disabled" : ""} class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-50 outline-none">
+                      ${ZONES.map(z => `<option ${d.zone === z ? "selected" : ""}>${esc(z)}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Full Address / Landmark</label>
+                    <input name="address" ${!canEdit ? "disabled" : ""} value="${esc(d.address)}" placeholder="Shop No., Street, Landmark" class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Google Maps Link</label>
+                    <input name="mapsLink" ${!canEdit ? "disabled" : ""} value="${esc(d.mapsLink)}" placeholder="https://maps.google.com/..." class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Working Hours</label>
+                    <input name="workingHours" ${!canEdit ? "disabled" : ""} value="${esc(d.workingHours)}" placeholder="9:30 AM – 8:30 PM" class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none" />
+                  </div>
+                  <div class="sm:col-span-2 flex flex-wrap gap-5 pt-1">
+                    <label class="inline-flex items-center gap-2 text-slate-700">
+                      <input type="checkbox" name="pickupDrop" ${!canEdit ? "disabled" : ""} ${d.pickupDrop ? "checked" : ""} class="rounded text-brand-500" /> Pickup &amp; Drop Available
+                    </label>
+                    <label class="inline-flex items-center gap-2 text-slate-700">
+                      <input type="checkbox" name="breakdown24x7" ${!canEdit ? "disabled" : ""} ${d.breakdown24x7 ? "checked" : ""} class="rounded text-brand-500" /> 24/7 Emergency Breakdown
+                    </label>
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Main Services Offered</label>
+                    <textarea name="services" ${!canEdit ? "disabled" : ""} rows="2" placeholder="e.g. General service, oil change, engine work, puncture, accessories..." class="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-50 focus:border-brand-500 outline-none">${esc(d.services)}</textarea>
+                  </div>
+                  ${canEdit ? `
+                    <div class="sm:col-span-2 flex justify-end">
+                      <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold shadow-sm">Save Shop Profile</button>
+                    </div>
+                  ` : ""}
+                </form>
+              </div>
+
+              <!-- Checklist + Message Admin -->
+              <div class="space-y-6">
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+                  <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-bold text-slate-900">Onboarding Checklist</h3>
+                    <span class="text-xs font-bold text-brand-600">${doneCount}/${CHECKLIST_ITEMS.length} (${pct}%)</span>
+                  </div>
+                  <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-2.5 mb-4">
+                    <div class="h-full bg-brand-500 transition-all" style="width:${pct}%"></div>
+                  </div>
+                  <div class="space-y-2.5">
+                    ${CHECKLIST_ITEMS.map(item => `
+                      <label class="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                        <input type="checkbox" data-action="dealer-check" data-key="${item.key}" ${d.checklist?.[item.key] ? "checked" : ""} class="mt-0.5 rounded border-slate-300 text-brand-500" />
+                        <span class="${d.checklist?.[item.key] ? "line-through text-slate-400" : ""}">${esc(item.label)}</span>
+                      </label>
+                    `).join("")}
+                  </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col">
+                  <h3 class="text-sm font-bold text-slate-900 mb-3">Message FixHalt Admin</h3>
+                  <div id="dealer-msg-list" class="space-y-2 max-h-64 overflow-y-auto thin-scroll mb-3">
+                    ${renderDealerMessagesInner()}
+                  </div>
+                  <form id="dealer-msg-form" class="flex gap-2">
+                    <input id="dealer-msg-input" value="${esc(S.dealerMsgText)}" placeholder="Ask a question or send an update..." class="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+                    <button type="submit" class="px-3.5 py-2 text-xs font-bold rounded-lg bg-slate-900 text-white hover:bg-slate-800">Send</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // RENDER: CRM TABS (Overview, Tracker, Scripts, Approvals)
+    // =========================================================================
+    function renderOverviewTab() {
+      const total = S.leads.length;
+      const contacted = S.leads.filter(l => l.status !== "New").length;
+      const followUpQueue = getFollowUpQueue();
+      const interested = S.leads.filter(l => l.status === "Interested").length;
+      const onboarded = S.leads.filter(l => l.status === "Onboarded").length;
+      const decor = S.leads.filter(l => l.vehicleType === "Decor Shop").length;
+      const pendingDealers = S.users.filter(u => u.role === "dealer" && u.status === "pending");
+
+      const zoneCounts = ZONES.map(z => ({ zone: z, count: S.leads.filter(l => l.zone === z).length }));
+      const maxZone = Math.max(1, ...zoneCounts.map(x => x.count));
+
+      const kpis = [
+        { label: "Total Leads", val: total, sub: "Hyderabad master list", color: "text-slate-900" },
+        { label: "Contacted", val: contacted, sub: `${total ? Math.round((contacted / total) * 100) : 0}% reached`, color: "text-sky-600" },
+        { label: "48h Follow-Ups", val: followUpQueue.length, sub: "Action queue", color: "text-purple-600" },
+        { label: "Interested", val: interested, sub: "Warm prospects", color: "text-amber-600" },
+        { label: "Onboarded / Live", val: onboarded, sub: "Partner shops", color: "text-emerald-600" },
+        { label: "Decor Shops", val: decor, sub: "Accessories segment", color: "text-brand-600" }
+      ];
+
+      return `
+        <div class="space-y-6">
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+            ${kpis.map(k => `
+              <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                <div class="text-xs font-medium text-slate-500">${esc(k.label)}</div>
+                <div class="text-2xl font-extrabold mt-1 ${k.color}">${k.val}</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">${esc(k.sub)}</div>
+              </div>
+            `).join("")}
+          </div>
+
+          ${S.currentUser.role === "admin" && pendingDealers.length > 0 ? `
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <span class="text-[11px] font-bold uppercase tracking-wider text-amber-700">Admin Action Needed</span>
+                <h3 class="text-base font-bold text-slate-900 mt-0.5">${pendingDealers.length} Onboarding Dealer${pendingDealers.length > 1 ? "s" : ""} waiting for approval</h3>
+                <p class="text-xs text-slate-600 mt-0.5">${pendingDealers.slice(0, 3).map(d => esc(d.shopName || d.email)).join(" · ")}</p>
+              </div>
+              <div class="flex gap-2 shrink-0">
+                <button data-action="nav-approvals" data-sub="dealers" class="px-4 py-2 text-xs font-bold rounded-xl bg-brand-500 hover:bg-brand-600 text-white">Review Queue</button>
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- 48h Follow-up Queue -->
+            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">48-Hour Follow-Up Queue</h3>
+                  <p class="text-xs text-slate-500">Leads marked Follow-Up / Interested, or contacted 48+ hours ago</p>
+                </div>
+                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">${followUpQueue.length} due</span>
+              </div>
+              ${followUpQueue.length === 0 ? `
+                <div class="p-8 text-center text-sm text-slate-500">No urgent follow-ups right now. Mark leads as <strong>Follow-Up</strong> or <strong>Interested</strong> in the Master Tracker to track them here.</div>
+              ` : `
+                <div class="divide-y divide-slate-100">
+                  ${followUpQueue.slice(0, 12).map(l => {
+                    const wa = buildWaLink(l.phone, getScriptsList(l).find(s => s.id === "followup_48")?.text || "");
+                    return `
+                      <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="font-semibold text-sm text-slate-900 truncate">${esc(l.shopName)}</div>
+                          <div class="text-xs text-slate-500">${esc(l.area || "—")} · ${esc(l.zone)} · <span class="px-1.5 py-0.5 rounded border text-[11px] ${statusBadge(l.status)}">${esc(l.status)}</span></div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                          ${l.phone ? `
+                            <a href="tel:${esc(normalizePhone(l.phone))}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1">${ICONS.phone} Call</a>
+                            <a href="${esc(wa)}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1">${ICONS.chat} WhatsApp</a>
+                          ` : `<button data-action="edit-lead" data-id="${esc(l.id)}" class="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold">Add Phone</button>`}
+                          <button data-action="quick-status" data-id="${esc(l.id)}" data-status="Onboarded" class="px-2.5 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 text-xs font-semibold hover:bg-emerald-50">Onboarded</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              `}
+            </div>
+
+            <!-- Zone Breakdown -->
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+              <h3 class="text-sm font-bold text-slate-900">Hyderabad Zone Coverage</h3>
+              <p class="text-xs text-slate-500 mb-4">Distribution across target zones</p>
+              <div class="space-y-3">
+                ${zoneCounts.map(z => `
+                  <div>
+                    <div class="flex items-center justify-between text-xs mb-1">
+                      <span class="font-medium text-slate-700">${esc(z.zone)}</span>
+                      <span class="font-bold text-slate-900">${z.count}</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div class="h-full bg-brand-500 rounded-full" style="width:${Math.round((z.count / maxZone) * 100)}%"></div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+              <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs">
+                <span class="text-slate-500">Quick action</span>
+                <button data-action="nav-tab" data-tab="tracker" class="font-bold text-brand-600 hover:underline">Open Master Tracker &rarr;</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTrackerTab() {
+      const areas = [...new Set(S.leads.map(l => l.area).filter(Boolean))].sort();
+      const filtered = getFilteredLeads();
+      const isAdmin = S.currentUser.role === "admin";
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex-1 min-w-[200px]">
+                <input id="trk-search" value="${esc(S.filters.search)}" placeholder="Search shop name, area, phone, or notes..."
+                  class="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-300 focus:border-brand-500 outline-none" />
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button data-action="add-lead" class="px-3.5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold inline-flex items-center gap-1.5">${ICONS.plus} Add Lead</button>
+                <label class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                  ${ICONS.upload} Import CSV
+                  <input id="csv-file-input" type="file" accept=".csv,text/csv" class="hidden" />
+                </label>
+                <button data-action="export-csv" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.download} Export CSV</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <select id="flt-zone" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
+                <option value="All">All Zones</option>
+                ${ZONES.map(z => `<option value="${esc(z)}" ${S.filters.zone === z ? "selected" : ""}>${esc(z)}</option>`).join("")}
+              </select>
+              <select id="flt-area" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
+                <option value="All">All Areas</option>
+                ${areas.map(a => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(a)}</option>`).join("")}
+              </select>
+              <select id="flt-type" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
+                <option value="All">All Types</option>
+                ${VEHICLE_TYPES.map(t => `<option value="${esc(t)}" ${S.filters.type === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+              </select>
+              <select id="flt-status" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
+                <option value="All">All Statuses</option>
+                ${LEAD_STATUSES.map(st => `<option value="${esc(st)}" ${S.filters.status === st ? "selected" : ""}>${esc(st)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto thin-scroll">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[11px]">
+                  <tr>
+                    <th class="px-4 py-3 font-semibold">Shop / Garage</th>
+                    <th class="px-3 py-3 font-semibold">Zone / Type</th>
+                    <th class="px-3 py-3 font-semibold">Contact</th>
+                    <th class="px-3 py-3 font-semibold">Status</th>
+                    <th class="px-3 py-3 font-semibold">Notes / Follow-Up</th>
+                    <th class="px-3 py-3 font-semibold">Dealer Access</th>
+                    <th class="px-3 py-3 font-semibold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${filtered.length === 0 ? `
+                    <tr><td colspan="7" class="px-4 py-10 text-center text-sm text-slate-500">No leads match your filters.</td></tr>
+                  ` : filtered.map(l => {
+                    const dealer = findLinkedDealer(l);
+                    const waText = getScriptsList(l)[0]?.text || "";
+                    const wa = buildWaLink(l.phone, waText);
+                    return `
+                      <tr class="hover:bg-slate-50/70">
+                        <td class="px-4 py-3 align-top min-w-[180px]">
+                          <div class="font-bold text-slate-900 text-[13px]">${esc(l.shopName)}</div>
+                          <div class="text-slate-500 mt-0.5">${esc(l.area || "—")}${l.rating ? ` · ★ ${esc(l.rating)}` : ""}</div>
+                          ${l.mapsLink ? `<a href="${esc(safeUrl(l.mapsLink))}" target="_blank" rel="noopener" class="text-brand-600 hover:underline text-[11px]">Maps link &rarr;</a>` : ""}
+                        </td>
+                        <td class="px-3 py-3 align-top whitespace-nowrap">
+                          <div class="font-medium text-slate-700">${esc(l.zone)}</div>
+                          <span class="inline-block mt-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">${esc(l.vehicleType)}</span>
+                        </td>
+                        <td class="px-3 py-3 align-top whitespace-nowrap">
+                          ${l.phone ? `
+                            <div class="font-mono text-slate-800 mb-1.5">${esc(l.phone)}</div>
+                            <div class="flex gap-1.5">
+                              <a href="tel:${esc(normalizePhone(l.phone))}" class="px-2 py-1 rounded border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1">${ICONS.phone} Call</a>
+                              <a href="${esc(wa)}" target="_blank" rel="noopener" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1">${ICONS.chat} WA</a>
+                            </div>
+                          ` : `
+                            <button data-action="edit-lead" data-id="${esc(l.id)}" class="text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 font-medium hover:bg-amber-100">+ Add Phone</button>
+                          `}
+                        </td>
+                        <td class="px-3 py-3 align-top">
+                          <select data-action="lead-status" data-id="${esc(l.id)}" class="px-2 py-1.5 rounded-lg border text-xs font-semibold outline-none ${statusBadge(l.status)}">
+                            ${LEAD_STATUSES.map(st => `<option value="${esc(st)}" ${l.status === st ? "selected" : ""}>${esc(st)}</option>`).join("")}
+                          </select>
+                        </td>
+                        <td class="px-3 py-3 align-top max-w-[200px]">
+                          ${l.nextFollowUp ? `<div class="text-[11px] font-semibold text-purple-700 mb-0.5">Follow-up: ${esc(l.nextFollowUp)}</div>` : ""}
+                          <div class="text-slate-600 line-clamp-2">${esc(l.notes || "—")}</div>
+                        </td>
+                        <td class="px-3 py-3 align-top whitespace-nowrap">
+                          ${dealer ? (
+                            dealer.status === "pending"
+                              ? (isAdmin
+                                  ? `<button data-action="approve-user" data-id="${esc(dealer.id)}" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold">Approve</button>`
+                                  : `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">Pending Approval</span>`)
+                              : (isAdmin
+                                  ? `<button data-action="nav-approvals" data-sub="directory" class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Manage Access</button>`
+                                  : `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Portal Active</span>`)
+                          ) : (
+                            isAdmin
+                              ? `<button data-action="grant-access" data-id="${esc(l.id)}" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold">Grant Access</button>`
+                              : `<button data-action="nominate-dealer" data-id="${esc(l.id)}" class="px-2.5 py-1 rounded-lg border border-brand-300 text-brand-700 bg-brand-50 hover:bg-brand-100 font-semibold">Nominate</button>`
+                          )}
+                        </td>
+                        <td class="px-3 py-3 align-top text-right whitespace-nowrap">
+                          <div class="inline-flex gap-1">
+                            <button data-action="edit-lead" data-id="${esc(l.id)}" title="Edit" class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100">${ICONS.edit}</button>
+                            <button data-action="delete-lead" data-id="${esc(l.id)}" title="Delete" class="p-1.5 rounded-lg border border-slate-200 text-rose-600 hover:bg-rose-50">${ICONS.trash}</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>
+            <div class="px-4 py-2.5 bg-slate-50 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
+              <span>Showing <strong>${filtered.length}</strong> of <strong>${S.leads.length}</strong> leads</span>
+              <span class="hidden sm:inline">Synced live with Cloud Firestore</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderScriptsTab() {
+      const lead = S.leads.find(l => l.id === S.selectedLeadId) || S.leads[0] || { shopName: "Sri Sai Auto Works", area: "Amberpet", phone: "" };
+      const scripts = getScriptsList(lead, S.scriptTempPassword);
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-end gap-4">
+            <div class="flex-1">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Auto-Fill from Live Lead</label>
+              <select id="script-lead-select" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-white outline-none focus:border-brand-500">
+                ${S.leads.length
+                  ? S.leads.map(l => `<option value="${esc(l.id)}" ${l.id === lead.id ? "selected" : ""}>${esc(l.shopName)} — ${esc(l.area || l.zone)} ${l.phone ? `(${esc(l.phone)})` : "(no phone)"}</option>`).join("")
+                  : `<option>No leads yet</option>`}
+              </select>
+            </div>
+            <div class="w-full lg:w-56">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Temp Password (for Welcome)</label>
+              <input id="script-pwd-input" value="${esc(S.scriptTempPassword)}" placeholder="e.g. FH-9xK2p..." class="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 outline-none focus:border-brand-500" />
+            </div>
+            <div class="inline-flex rounded-xl border border-slate-300 p-1 bg-slate-50 shrink-0">
+              <button data-action="script-lang" data-lang="en" class="px-4 py-1.5 rounded-lg text-xs font-bold transition ${S.scriptLang === "en" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"}">English</button>
+              <button data-action="script-lang" data-lang="te" class="px-4 py-1.5 rounded-lg text-xs font-bold transition ${S.scriptLang === "te" ? "bg-brand-500 text-white" : "text-slate-600 hover:text-slate-900"}">Tenglish</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${scripts.map(sc => {
+              const wa = buildWaLink(lead.phone, sc.text);
+              return `
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+                  <div class="flex items-start justify-between gap-2 mb-3">
+                    <h3 class="text-sm font-bold text-slate-900">${esc(sc.title)}</h3>
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 shrink-0">${esc(sc.tag)}</span>
+                  </div>
+                  <pre class="flex-1 whitespace-pre-wrap font-sans text-xs sm:text-[13px] text-slate-700 bg-slate-50 border border-slate-100 rounded-xl p-3.5 leading-relaxed">${esc(sc.text)}</pre>
+                  <div class="mt-3.5 flex flex-wrap gap-2">
+                    <button data-action="copy-script" data-sid="${esc(sc.id)}" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.copy} Copy Script</button>
+                    ${wa ? `<a href="${esc(wa)}" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.chat} Open WhatsApp</a>` : `<button data-action="wa-missing" class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-400 text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.chat} Add Phone First</button>`}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderApprovalsTab() {
+      const counts = getPendingCounts();
+      const sub = S.approvalsSubTab;
+      const pills = [
+        { key: "dealers", label: "Dealer Queue", badge: counts.pendingDealers },
+        { key: "team", label: "Team Queue", badge: counts.pendingTeam },
+        { key: "create", label: "Add / Pre-Approve", badge: 0 },
+        { key: "directory", label: "Access Directory", badge: 0 },
+        { key: "messages", label: "Dealer Messages", badge: counts.openMsgs },
+        { key: "audit", label: "Audit Log", badge: 0 },
+        { key: "diagnostics", label: "Diagnostics & Rules", badge: 0 }
+      ];
+
+      let content = "";
+      if (sub === "dealers") content = renderApprovalQueue("dealer");
+      else if (sub === "team") content = renderApprovalQueue("team");
+      else if (sub === "create") content = renderCreateAccountSub();
+      else if (sub === "directory") content = renderDirectorySub();
+      else if (sub === "messages") content = renderAdminMessagesSub();
+      else if (sub === "audit") content = renderAuditLogSub();
+      else if (sub === "diagnostics") content = renderDiagnosticsSub();
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap gap-2">
+            ${pills.map(p => `
+              <button data-action="approvals-sub" data-sub="${p.key}" class="px-3.5 py-2 rounded-xl text-xs font-bold border transition inline-flex items-center gap-1.5 ${sub === p.key ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}">
+                ${esc(p.label)}
+                ${p.badge > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-brand-500 text-white">${p.badge}</span>` : ""}
+              </button>
+            `).join("")}
+          </div>
+          ${content}
+        </div>
+      `;
+    }
+
+    function renderApprovalQueue(role) {
+      const list = S.users.filter(u => u.role === role && u.status === "pending");
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-5 py-4 border-b border-slate-100">
+            <h3 class="text-sm font-bold text-slate-900">${role === "dealer" ? "Pending Onboarding Dealer Approvals" : "Pending Outreach Team Approvals"}</h3>
+            <p class="text-xs text-slate-500">Approving instantly unlocks their portal via real-time sync.</p>
+          </div>
+          ${list.length === 0 ? `
+            <div class="p-10 text-center text-sm text-slate-500">All caught up! No pending ${role === "dealer" ? "dealer" : "team"} requests right now.</div>
+          ` : `
+            <div class="divide-y divide-slate-100">
+              ${list.map(u => `
+                <div class="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div class="space-y-1 text-sm">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-bold text-slate-900">${esc(u.shopName || u.fullName)}</span>
+                      <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ${statusBadge("pending")}">pending</span>
+                      ${u.vehicleType ? `<span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700">${esc(u.vehicleType)}</span>` : ""}
+                    </div>
+                    <div class="text-xs text-slate-600">
+                      ${u.shopName ? `Owner: <strong>${esc(u.fullName)}</strong> · ` : ""}${esc(u.email)} ${u.phone ? `· ${esc(u.phone)}` : ""}
+                    </div>
+                    <div class="text-[11px] text-slate-400">
+                      ${u.area ? `${esc(u.area)} (${esc(u.zone || "—")}) · ` : ""}Requested: ${formatDateTime(u.createdAt)}
+                      ${u.nominatedBy ? ` · Nominated by ${esc(u.nominatedBy)}` : ""}
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap gap-2 shrink-0">
+                    <button data-action="approve-user" data-id="${esc(u.id)}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1">${ICONS.check} Approve</button>
+                    <button data-action="reject-user" data-id="${esc(u.id)}" class="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold">Reject</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderCreateAccountSub() {
+      const d = S.createDraft;
+      if (!d.password) d.password = generateStrongPassword();
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 max-w-2xl">
+          <h3 class="text-base font-bold text-slate-900">Add / Pre-Approve Account</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Directly create an approved dealer, outreach team member, or co-admin account.</p>
+          <form id="admin-create-form" class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Account Role</label>
+              <select id="cr-role" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white outline-none">
+                <option value="dealer" ${d.role === "dealer" ? "selected" : ""}>Onboarding Dealer</option>
+                <option value="team" ${d.role === "team" ? "selected" : ""}>Outreach Team Member</option>
+                <option value="admin" ${d.role === "admin" ? "selected" : ""}>Admin</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Full / Owner Name *</label>
+              <input id="cr-name" required value="${esc(d.fullName)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+            </div>
+            ${d.role === "dealer" ? `
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Shop / Garage Name *</label>
+                <input id="cr-shop" required value="${esc(d.shopName)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Link to Existing Lead (Optional)</label>
+                <select id="cr-lead" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white outline-none">
+                  <option value="">— Don't link —</option>
+                  ${S.leads.map(l => `<option value="${esc(l.id)}" ${d.linkedLeadId === l.id ? "selected" : ""}>${esc(l.shopName)} (${esc(l.area)})</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Area *</label>
+                <input id="cr-area" required value="${esc(d.area)}" placeholder="e.g. Nagole" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Zone</label>
+                <select id="cr-zone" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white outline-none">
+                  ${ZONES.map(z => `<option ${d.zone === z ? "selected" : ""}>${esc(z)}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Shop Type</label>
+                <select id="cr-type" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white outline-none">
+                  ${VEHICLE_TYPES.map(t => `<option ${d.vehicleType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                </select>
+              </div>
+            ` : ""}
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+              <input id="cr-email" type="email" required value="${esc(d.email)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Phone / WhatsApp</label>
+              <input id="cr-phone" value="${esc(d.phone)}" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-brand-500 outline-none" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Temporary Password *</label>
+              <div class="flex gap-2">
+                <input id="cr-pwd" required minlength="6" value="${esc(d.password)}" class="flex-1 px-3 py-2 rounded-lg border border-slate-300 font-mono outline-none focus:border-brand-500" />
+                <button type="button" data-action="gen-create-pwd" class="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 hover:bg-slate-50">Generate</button>
+              </div>
+            </div>
+            <div class="sm:col-span-2 flex justify-end pt-2">
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold">Create Pre-Approved Account</button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    function renderDirectorySub() {
+      const q = S.dirSearch.trim().toLowerCase();
+      const filtered = S.users.filter(u => {
+        if (S.dirRoleFilter !== "All" && u.role !== S.dirRoleFilter) return false;
+        if (q) {
+          const hay = `${u.fullName} ${u.shopName} ${u.email} ${u.phone} ${u.area}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 border-b border-slate-100 flex flex-wrap gap-3 items-center justify-between">
+            <input id="dir-search" value="${esc(S.dirSearch)}" placeholder="Search directory..." class="px-3.5 py-2 text-sm rounded-xl border border-slate-300 w-full sm:w-64 outline-none focus:border-brand-500" />
+            <select id="dir-role-filter" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white outline-none">
+              <option value="All" ${S.dirRoleFilter === "All" ? "selected" : ""}>All Roles</option>
+              <option value="dealer" ${S.dirRoleFilter === "dealer" ? "selected" : ""}>Dealers</option>
+              <option value="team" ${S.dirRoleFilter === "team" ? "selected" : ""}>Team</option>
+              <option value="admin" ${S.dirRoleFilter === "admin" ? "selected" : ""}>Admins</option>
+            </select>
+          </div>
+          <div class="overflow-x-auto thin-scroll">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px]">
+                <tr>
+                  <th class="px-4 py-3 font-semibold">User / Shop</th>
+                  <th class="px-3 py-3 font-semibold">Role</th>
+                  <th class="px-3 py-3 font-semibold">Status</th>
+                  <th class="px-3 py-3 font-semibold">Dealer Permissions</th>
+                  <th class="px-3 py-3 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${filtered.map(u => {
+                  const isSelf = u.id === S.currentUser.id;
+                  const canEdit = u.permissions?.canEditProfile !== false;
+                  const liveListed = !!u.permissions?.liveListed;
+                  return `
+                    <tr class="hover:bg-slate-50/70">
+                      <td class="px-4 py-3">
+                        <div class="font-bold text-slate-900">${esc(u.shopName || u.fullName)} ${isSelf ? `<span class="text-[10px] text-brand-600">(You)</span>` : ""}</div>
+                        <div class="text-slate-500">${esc(u.email)} ${u.phone ? `· ${esc(u.phone)}` : ""}</div>
+                      </td>
+                      <td class="px-3 py-3 uppercase font-bold text-[11px] text-slate-700">${esc(u.role)}</td>
+                      <td class="px-3 py-3">
+                        <span class="px-2 py-0.5 rounded-full border font-semibold ${statusBadge(u.status)}">${esc(u.status)}</span>
+                      </td>
+                      <td class="px-3 py-3">
+                        ${u.role === "dealer" ? `
+                          <div class="flex flex-col gap-1.5">
+                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input type="checkbox" data-action="toggle-perm" data-id="${esc(u.id)}" data-perm="canEditProfile" ${canEdit ? "checked" : ""} class="rounded text-brand-500" /> Can Edit Profile
+                            </label>
+                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                              <input type="checkbox" data-action="toggle-perm" data-id="${esc(u.id)}" data-perm="liveListed" ${liveListed ? "checked" : ""} class="rounded text-emerald-600" /> Live Listed
+                            </label>
+                          </div>
+                        ` : `<span class="text-slate-400">—</span>`}
+                      </td>
+                      <td class="px-3 py-3 text-right whitespace-nowrap">
+                        <div class="inline-flex gap-1.5">
+                          <button data-action="reset-pwd" data-id="${esc(u.id)}" title="Reset Password" class="px-2 py-1 rounded border border-slate-200 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1">${ICONS.key} Reset</button>
+                          ${!isSelf ? (
+                            u.status === "approved"
+                              ? `<button data-action="revoke-user" data-id="${esc(u.id)}" class="px-2 py-1 rounded border border-amber-200 text-amber-800 hover:bg-amber-50 font-semibold">Revoke</button>`
+                              : `<button data-action="approve-user" data-id="${esc(u.id)}" class="px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-semibold">Approve</button>`
+                          ) : ""}
+                          ${!isSelf ? `<button data-action="delete-user" data-id="${esc(u.id)}" title="Delete" class="p-1.5 rounded border border-slate-200 text-rose-600 hover:bg-rose-50">${ICONS.trash}</button>` : ""}
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminMessagesSub() {
+      const grouped = new Map();
+      for (const m of S.messages) {
+        if (!grouped.has(m.dealerUserId)) grouped.set(m.dealerUserId, []);
+        grouped.get(m.dealerUserId).push(m);
+      }
+      if (!grouped.size) {
+        return `<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">No dealer messages yet. When approved dealers send messages from their portal, they appear here live.</div>`;
+      }
+      return `
+        <div class="space-y-4">
+          ${[...grouped.entries()].map(([dealerId, msgs]) => {
+            const dealer = S.users.find(u => u.id === dealerId);
+            const sorted = [...msgs].sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+            const open = sorted.some(x => !x.resolved && x.sender === "dealer");
+            return `
+              <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div>
+                    <div class="font-bold text-sm text-slate-900">${esc(dealer?.shopName || msgs[0].shopName || "Dealer")}</div>
+                    <div class="text-xs text-slate-500">${esc(dealer?.email || msgs[0].dealerEmail || "")}</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${open ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}">${open ? "Needs Reply" : "Resolved"}</span>
+                    ${open ? `<button data-action="resolve-thread" data-dealer-id="${esc(dealerId)}" class="text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg px-2.5 py-1 hover:bg-slate-50">Mark Resolved</button>` : ""}
+                  </div>
+                </div>
+                <div class="space-y-2 my-3 max-h-56 overflow-y-auto thin-scroll">
+                  ${sorted.map(m => `
+                    <div class="rounded-xl p-2.5 text-xs ${m.sender === "admin" ? "bg-brand-50 border border-brand-200 ml-6" : "bg-slate-50 border border-slate-200 mr-6"}">
+                      <div class="flex justify-between text-[10px] font-bold mb-0.5">
+                        <span>${m.sender === "admin" ? "Admin (You)" : esc(m.shopName || "Dealer")}</span>
+                        <span class="font-normal text-slate-400">${formatDateTime(m.createdAt)}</span>
+                      </div>
+                      <p class="text-slate-800 whitespace-pre-wrap">${esc(m.text)}</p>
+                    </div>
+                  `).join("")}
+                </div>
+                <form data-action="admin-reply-form" data-dealer-id="${esc(dealerId)}" class="flex gap-2">
+                  <input name="reply" required placeholder="Reply to dealer..." class="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 outline-none focus:border-brand-500" />
+                  <button type="submit" class="px-4 py-2 text-xs font-bold rounded-lg bg-slate-900 text-white hover:bg-slate-800">Reply</button>
+                </form>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function renderAuditLogSub() {
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-5 py-4 border-b border-slate-100">
+            <h3 class="text-sm font-bold text-slate-900">Real-Time Audit Log</h3>
+            <p class="text-xs text-slate-500">Latest 150 events across approvals, logins, leads, and password resets.</p>
+          </div>
+          ${S.auditLogs.length === 0 ? `<div class="p-8 text-center text-sm text-slate-500">No audit entries yet.</div>` : `
+            <div class="overflow-x-auto thin-scroll">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[11px]">
+                  <tr>
+                    <th class="px-4 py-2.5">Time</th>
+                    <th class="px-3 py-2.5">Action</th>
+                    <th class="px-3 py-2.5">Detail</th>
+                    <th class="px-3 py-2.5">Actor</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${S.auditLogs.map(log => `
+                    <tr>
+                      <td class="px-4 py-2.5 whitespace-nowrap text-slate-500">${formatDateTime(log.createdAt)}</td>
+                      <td class="px-3 py-2.5 font-mono text-[11px] font-bold text-slate-800">${esc(log.action)}</td>
+                      <td class="px-3 py-2.5 text-slate-700">${esc(log.detail)}</td>
+                      <td class="px-3 py-2.5 text-slate-500">${esc(log.actor)}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderDiagnosticsSub() {
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h3 class="text-sm font-bold text-slate-900">Sharing &amp; Database Diagnostics</h3>
+            <p class="text-xs text-slate-500 mt-0.5 mb-3">Confirm everyone you share this link with points to the exact same Project ID &amp; App ID.</p>
+            <pre class="bg-slate-900 text-slate-100 rounded-xl p-4 text-[11px] font-mono overflow-x-auto leading-relaxed">${esc(buildDiagnosticsText())}</pre>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <button data-action="copy-diag" class="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.copy} Copy Diagnostics</button>
+              <button data-action="copy-share-url" class="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.copy} Copy Portal URL</button>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h3 class="text-sm font-bold text-slate-900">Firestore Security Rules (<code>firestore.rules</code>)</h3>
+            <p class="text-xs text-slate-500 mt-0.5 mb-3">Paste into Firebase Console &rarr; Firestore Database &rarr; Rules &rarr; Publish.</p>
+            <pre class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-[11px] font-mono text-slate-800 overflow-x-auto leading-relaxed">${esc(FIRESTORE_RULES_TEXT)}</pre>
+            <button data-action="copy-rules" class="mt-3 px-3.5 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold inline-flex items-center gap-1.5">${ICONS.copy} Copy Rules</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // RENDER: MAIN ADMIN/TEAM SHELL
+    // =========================================================================
+    function updateTopBadges() {
+      const counts = getPendingCounts();
+      const b = document.getElementById("nav-pending-badge");
+      if (b) {
+        if (counts.total > 0) {
+          b.textContent = counts.total;
+          b.classList.remove("hidden");
+        } else b.classList.add("hidden");
+      }
+    }
+
+    function renderWorkspace() {
+      const isAdmin = S.currentUser.role === "admin";
+      const counts = getPendingCounts();
+      const tabs = [
+        { key: "overview", label: "Overview" },
+        { key: "tracker", label: `Master Tracker (${S.leads.length})` },
+        { key: "scripts", label: "Outreach Scripts" },
+        ...(isAdmin ? [{ key: "approvals", label: "Approvals & Access", badge: counts.total }] : [])
+      ];
+
+      let body = "";
+      if (S.activeTab === "overview") body = renderOverviewTab();
+      else if (S.activeTab === "tracker") body = renderTrackerTab();
+      else if (S.activeTab === "scripts") body = renderScriptsTab();
+      else if (S.activeTab === "approvals" && isAdmin) body = renderApprovalsTab();
+
+      return `
+        <div class="min-h-screen flex flex-col bg-slate-50">
+          <header class="bg-slatebg text-white sticky top-0 z-30 border-b border-slate-800">
+            <div class="max-w-7xl mx-auto px-4">
+              <div class="py-3 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-brand-500 flex items-center justify-center shrink-0">${ICONS.wrench}</div>
+                  <div class="min-w-0">
+                    <div class="font-extrabold text-sm sm:text-base tracking-tight">FixHalt <span class="text-brand-400">Partner Hub</span></div>
+                    <div class="text-[11px] text-slate-400 truncate hidden sm:block">Hyderabad Garage &amp; Decor Shop Outreach CRM</div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2.5 shrink-0">
+                  <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full ${S.dbStatus === "connected" ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/20 text-rose-200"}">
+                    <span class="w-1.5 h-1.5 rounded-full ${S.dbStatus === "connected" ? "bg-emerald-400" : "bg-rose-400"}"></span>
+                    ${S.dbStatus === "connected" ? "Live Sync" : "Offline"}
+                  </span>
+                  <span class="hidden sm:inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${isAdmin ? "bg-brand-500/20 text-brand-300 border border-brand-500/30" : "bg-slate-700 text-slate-200"}">${isAdmin ? "Master Admin" : "Outreach Team"}</span>
+                  <button data-action="signout" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold">${ICONS.logout} <span class="hidden sm:inline">Sign Out</span></button>
+                </div>
+              </div>
+              <nav class="flex gap-1 overflow-x-auto thin-scroll -mb-px">
+                ${tabs.map(t => `
+                  <button data-action="nav-tab" data-tab="${t.key}" class="px-4 py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap border-b-2 transition inline-flex items-center gap-1.5 ${S.activeTab === t.key ? "border-brand-500 text-white" : "border-transparent text-slate-400 hover:text-slate-200"}">
+                    ${esc(t.label)}
+                    ${t.key === "approvals" ? `<span id="nav-pending-badge" class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-brand-500 text-white ${t.badge > 0 ? "" : "hidden"}">${t.badge}</span>` : ""}
+                  </button>
+                `).join("")}
+              </nav>
+            </div>
+          </header>
+
+          <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+            ${body}
+          </main>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MASTER RENDER
+    // =========================================================================
+    function render() {
+      const root = document.getElementById("app");
+      if (!root) return;
+      if (!S.currentUser) {
+        root.innerHTML = renderAuthGate();
+      } else if (S.currentUser.status !== "approved") {
+        root.innerHTML = renderStatusGate();
+      } else if (S.currentUser.role === "dealer") {
+        root.innerHTML = renderDealerPortal();
+      } else {
+        root.innerHTML = renderWorkspace();
+      }
+    }
+
+    // =========================================================================
+    // GLOBAL EVENT DELEGATION
+    // =========================================================================
+    document.addEventListener("input", (e) => {
+      const id = e.target.id;
+      const val = e.target.value;
+      // Auth drafts
+      if (id === "si-email") S.signInDraft.email = val;
+      else if (id === "si-password") S.signInDraft.password = val;
+      else if (id === "su-name") S.setupDraft.fullName = val;
+      else if (id === "su-email") S.setupDraft.email = val;
+      else if (id === "su-pass") S.setupDraft.password = val;
+      else if (id === "su-confirm") S.setupDraft.confirmPassword = val;
+      else if (id === "rq-owner") S.reqDraft.ownerName = val;
+      else if (id === "rq-shop") S.reqDraft.shopName = val;
+      else if (id === "rq-area") S.reqDraft.area = val;
+      else if (id === "rq-email") S.reqDraft.email = val;
+      else if (id === "rq-phone") S.reqDraft.phone = val;
+      else if (id === "rq-pass") S.reqDraft.password = val;
+      else if (id === "rq-confirm") S.reqDraft.confirmPassword = val;
+      // Create draft
+      else if (id === "cr-name") S.createDraft.fullName = val;
+      else if (id === "cr-shop") S.createDraft.shopName = val;
+      else if (id === "cr-area") S.createDraft.area = val;
+      else if (id === "cr-email") S.createDraft.email = val;
+      else if (id === "cr-phone") S.createDraft.phone = val;
+      else if (id === "cr-pwd") S.createDraft.password = val;
+      // Dealer message
+      else if (id === "dealer-msg-input") S.dealerMsgText = val;
+      // Dealer profile draft sync
+      else if (e.target.closest("#dealer-profile-form") && S.dealerDraft) {
+        if (e.target.type === "checkbox") S.dealerDraft[e.target.name] = e.target.checked;
+        else S.dealerDraft[e.target.name] = val;
+      }
+      // Filters (instant update while keeping focus)
+      else if (id === "trk-search") {
+        S.filters.search = val;
+        const pos = e.target.selectionStart;
+        render();
+        const el = document.getElementById("trk-search");
+        if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} }
+      } else if (id === "dir-search") {
+        S.dirSearch = val;
+        const pos = e.target.selectionStart;
+        render();
+        const el = document.getElementById("dir-search");
+        if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} }
+      } else if (id === "script-pwd-input") {
+        S.scriptTempPassword = val;
+        const pos = e.target.selectionStart;
+        render();
+        const el = document.getElementById("script-pwd-input");
+        if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} }
+      }
+    });
+
+    document.addEventListener("change", async (e) => {
+      const el = e.target;
+      const action = el.dataset?.action;
+
+      if (el.id === "rq-zone") S.reqDraft.zone = el.value;
+      else if (el.id === "rq-type") S.reqDraft.vehicleType = el.value;
+      else if (el.id === "cr-role") { S.createDraft.role = el.value; render(); }
+      else if (el.id === "cr-zone") S.createDraft.zone = el.value;
+      else if (el.id === "cr-type") S.createDraft.vehicleType = el.value;
+      else if (el.id === "cr-lead") {
+        S.createDraft.linkedLeadId = el.value;
+        const l = S.leads.find(x => x.id === el.value);
+        if (l) {
+          S.createDraft.shopName = l.shopName;
+          S.createDraft.area = l.area;
+          S.createDraft.zone = l.zone;
+          S.createDraft.vehicleType = l.vehicleType;
+          S.createDraft.phone = l.phone || "";
+        }
+        render();
+      }
+      else if (el.id === "flt-zone") { S.filters.zone = el.value; render(); }
+      else if (el.id === "flt-area") { S.filters.area = el.value; render(); }
+      else if (el.id === "flt-type") { S.filters.type = el.value; render(); }
+      else if (el.id === "flt-status") { S.filters.status = el.value; render(); }
+      else if (el.id === "dir-role-filter") { S.dirRoleFilter = el.value; render(); }
+      else if (el.id === "script-lead-select") { S.selectedLeadId = el.value; render(); }
+      else if (el.closest && el.closest("#dealer-profile-form") && S.dealerDraft) {
+        if (el.type === "checkbox") S.dealerDraft[el.name] = el.checked;
+        else S.dealerDraft[el.name] = el.value;
+      }
+      else if (el.id === "csv-file-input" && el.files?.[0]) {
+        await importLeadsCsvFile(el.files[0]);
+        el.value = "";
+      }
+      else if (action === "lead-status") {
+        const lid = el.dataset.id;
+        const newStatus = el.value;
+        try {
+          await updateDoc(docRef("leads", lid), {
+            status: newStatus,
+            updatedAt: serverTimestamp(),
+            ...(newStatus !== "New" ? { lastContactedAt: serverTimestamp() } : {})
+          });
+          toast(`Status updated to ${newStatus}`, "success");
+        } catch (err) { toast("Update failed: " + formatErr(err), "error"); }
+      }
+      else if (action === "dealer-check") {
+        const key = el.dataset.key;
+        const checked = el.checked;
+        if (!S.dealerDraft) return;
+        S.dealerDraft.checklist[key] = checked;
+        try {
+          await updateDoc(docRef("users", S.currentUser.id), {
+            [`dealerProfile.checklist.${key}`]: checked,
+            updatedAt: serverTimestamp()
+          });
+          render();
+        } catch (err) { toast("Checklist save failed: " + formatErr(err), "error"); }
+      }
+      else if (action === "toggle-perm") {
+        const uid = el.dataset.id;
+        const perm = el.dataset.perm;
+        const val = el.checked;
+        try {
+          await updateDoc(docRef("users", uid), { [`permissions.${perm}`]: val, updatedAt: serverTimestamp() });
+          await logAudit("PERMISSION_CHANGED", `${perm}=${val} for user ${uid}`);
+          toast("Permission updated.", "success");
+        } catch (err) { toast("Failed: " + formatErr(err), "error"); }
+      }
+    });
+
+    document.addEventListener("submit", async (e) => {
+      const form = e.target;
+      if (form.id === "signin-form") return handleSignIn(e);
+      if (form.id === "setup-form") return handleMasterSetup(e);
+      if (form.id === "req-form") return handleRequestAccess(e);
+
+      if (form.id === "dealer-profile-form") {
+        e.preventDefault();
+        if (!S.dealerDraft) return;
+        try {
+          const fd = new FormData(form);
+          const d = {
+            ...S.dealerDraft,
+            shopName: String(fd.get("shopName") ?? S.dealerDraft.shopName),
+            ownerName: String(fd.get("ownerName") ?? S.dealerDraft.ownerName),
+            phone: String(fd.get("phone") ?? S.dealerDraft.phone),
+            area: String(fd.get("area") ?? S.dealerDraft.area),
+            zone: String(fd.get("zone") ?? S.dealerDraft.zone),
+            vehicleType: String(fd.get("vehicleType") ?? S.dealerDraft.vehicleType),
+            address: String(fd.get("address") ?? S.dealerDraft.address),
+            mapsLink: String(fd.get("mapsLink") ?? S.dealerDraft.mapsLink),
+            workingHours: String(fd.get("workingHours") ?? S.dealerDraft.workingHours),
+            pickupDrop: fd.has("pickupDrop"),
+            breakdown24x7: fd.has("breakdown24x7"),
+            services: String(fd.get("services") ?? S.dealerDraft.services)
+          };
+          S.dealerDraft = d;
+          await updateDoc(docRef("users", S.currentUser.id), {
+            shopName: d.shopName.trim(),
+            fullName: d.ownerName.trim(),
+            phone: d.phone.trim(),
+            area: d.area.trim(),
+            zone: d.zone,
+            vehicleType: d.vehicleType,
+            "dealerProfile.shopName": d.shopName.trim(),
+            "dealerProfile.ownerName": d.ownerName.trim(),
+            "dealerProfile.phone": d.phone.trim(),
+            "dealerProfile.area": d.area.trim(),
+            "dealerProfile.zone": d.zone,
+            "dealerProfile.vehicleType": d.vehicleType,
+            "dealerProfile.address": d.address.trim(),
+            "dealerProfile.mapsLink": d.mapsLink.trim(),
+            "dealerProfile.workingHours": d.workingHours.trim(),
+            "dealerProfile.pickupDrop": !!d.pickupDrop,
+            "dealerProfile.breakdown24x7": !!d.breakdown24x7,
+            "dealerProfile.services": d.services.trim(),
+            updatedAt: serverTimestamp()
+          });
+          toast("Shop profile saved live!", "success");
+        } catch (err) { toast("Save failed: " + formatErr(err), "error"); }
+      }
+
+      if (form.id === "dealer-msg-form") {
+        e.preventDefault();
+        const text = S.dealerMsgText.trim();
+        if (!text) return;
+        try {
+          await addDoc(colRef("dealer_messages"), {
+            dealerUserId: S.currentUser.id,
+            dealerEmail: S.currentUser.email,
+            shopName: S.currentUser.shopName || S.currentUser.fullName,
+            sender: "dealer",
+            text,
+            resolved: false,
+            createdAt: serverTimestamp()
+          });
+          S.dealerMsgText = "";
+          const inp = document.getElementById("dealer-msg-input");
+          if (inp) inp.value = "";
+          toast("Message sent to FixHalt Admin.", "success");
+        } catch (err) { toast("Send failed: " + formatErr(err), "error"); }
+      }
+
+      if (form.dataset?.action === "admin-reply-form") {
+        e.preventDefault();
+        const dealerId = form.dataset.dealerId;
+        const reply = new FormData(form).get("reply").trim();
+        if (!reply) return;
+        try {
+          const dealer = S.users.find(u => u.id === dealerId);
+          await addDoc(colRef("dealer_messages"), {
+            dealerUserId: dealerId,
+            dealerEmail: dealer?.email || "",
+            shopName: dealer?.shopName || "",
+            sender: "admin",
+            text: reply,
+            resolved: true,
+            createdAt: serverTimestamp()
+          });
+          toast("Reply sent to dealer.", "success");
+          form.reset();
+        } catch (err) { toast("Reply failed: " + formatErr(err), "error"); }
+      }
+
+      if (form.id === "admin-create-form") {
+        e.preventDefault();
+        const g = (id) => document.getElementById(id)?.value;
+        const d = {
+          ...S.createDraft,
+          role: g("cr-role") ?? S.createDraft.role,
+          fullName: g("cr-name") ?? S.createDraft.fullName,
+          shopName: g("cr-shop") ?? S.createDraft.shopName,
+          area: g("cr-area") ?? S.createDraft.area,
+          zone: g("cr-zone") ?? S.createDraft.zone,
+          vehicleType: g("cr-type") ?? S.createDraft.vehicleType,
+          email: g("cr-email") ?? S.createDraft.email,
+          phone: g("cr-phone") ?? S.createDraft.phone,
+          password: g("cr-pwd") ?? S.createDraft.password,
+          linkedLeadId: g("cr-lead") ?? S.createDraft.linkedLeadId
+        };
+        S.createDraft = d;
+        const email = d.email.trim().toLowerCase();
+        if (!d.fullName.trim() || !email || d.password.length < 6) {
+          return toast("Fill in name, email, and a password of 6+ chars.", "warn");
+        }
+        try {
+          const dup = await getDocs(query(colRef("users"), where("email", "==", email), limit(1)));
+          if (!dup.empty) return toast("Email already exists.", "warn");
+          const salt = generateSalt();
+          const passwordHash = await hashPassword(d.password, salt);
+          const uDoc = {
+            fullName: d.fullName.trim(),
+            email,
+            phone: d.phone.trim(),
+            role: d.role,
+            status: "approved",
+            salt,
+            passwordHash,
+            approvedAt: serverTimestamp(),
+            approvedBy: S.currentUser.email,
+            createdAt: serverTimestamp(),
+            ...(d.role === "dealer" ? {
+              shopName: d.shopName.trim(),
+              area: d.area.trim(),
+              zone: d.zone,
+              vehicleType: d.vehicleType,
+              linkedLeadId: d.linkedLeadId || "",
+              permissions: { canEditProfile: true, liveListed: true },
+              dealerProfile: {
+                shopName: d.shopName.trim(),
+                ownerName: d.fullName.trim(),
+                phone: d.phone.trim(),
+                area: d.area.trim(),
+                zone: d.zone,
+                vehicleType: d.vehicleType,
+                address: "",
+                mapsLink: "",
+                workingHours: "9:30 AM – 8:30 PM",
+                pickupDrop: false,
+                breakdown24x7: false,
+                services: "",
+                checklist: { addressConfirmed: false, mapsConfirmed: false, hoursConfirmed: false, breakdownConfirmed: false, servicesConfirmed: false }
+              }
+            } : {})
+          };
+          const ref = await addDoc(colRef("users"), uDoc);
+          if (d.role === "dealer" && d.linkedLeadId) {
+            await updateDoc(docRef("leads", d.linkedLeadId), { dealerUserId: ref.id, status: "Onboarded", updatedAt: serverTimestamp() }).catch(() => {});
+          }
+          await logAudit("ACCOUNT_CREATED", `Pre-approved ${d.role}: ${email}`);
+          const creds = { shopName: d.shopName || d.fullName, email, password: d.password, phone: d.phone };
+          S.lastWelcomeCreds = creds;
+          S.scriptTempPassword = d.password;
+          S.createDraft = { role: "dealer", fullName: "", shopName: "", area: "", zone: "Central", vehicleType: "Bike", phone: "", email: "", password: generateStrongPassword(), linkedLeadId: "" };
+          render();
+          showWelcomeCredsModal(creds);
+        } catch (err) { toast("Create failed: " + formatErr(err), "error"); }
+      }
+    });
+
+    document.addEventListener("click", async (e) => {
+      if (e.target.closest("[data-modal-close]")) { closeModal(); return; }
+      const btn = e.target.closest("[data-action]");
+      if (!btn) return;
+      const action = btn.dataset.action;
+
+      if (action === "auth-tab") { S.authView = btn.dataset.tab; render(); }
+      else if (action === "req-role") { S.requestRole = btn.dataset.role; render(); }
+      else if (action === "toggle-pw") {
+        const k = btn.dataset.key;
+        S.showPw[k] = !S.showPw[k];
+        render();
+      }
+      else if (action === "reconnect") { initFirebase(true); }
+      else if (action === "copy-diag") { copyText(buildDiagnosticsText(), "Diagnostics copied!"); }
+      else if (action === "copy-rules") { copyText(FIRESTORE_RULES_TEXT, "Firestore rules copied!"); }
+      else if (action === "copy-share-url") { copyText(getLoginUrl(), "Portal URL copied!"); }
+      else if (action === "toggle-quick-cfg") { S.showQuickConfig = !S.showQuickConfig; updateDbStatusUI(); }
+      else if (action === "save-quick-cfg") {
+        const raw = document.getElementById("quick-cfg-input")?.value.trim();
+        if (!raw) return toast("Paste your firebaseConfig JSON first.", "warn");
+        try {
+          const parsed = JSON.parse(raw);
+          if (!parsed.apiKey || !parsed.projectId) return toast("JSON must include apiKey and projectId.", "error");
+          safeSet(localStorage, "fixhalt_local_fb_config", JSON.stringify(parsed));
+          S.showQuickConfig = false;
+          toast("Config saved in browser. Connecting...", "success");
+          initFirebase(true);
+        } catch {
+          toast("Invalid JSON. Use double quotes around keys/values.", "error");
+        }
+      }
+      else if (action === "clear-quick-cfg") {
+        safeRemove(localStorage, "fixhalt_local_fb_config");
+        toast("Cleared browser quick config.", "info");
+        initFirebase(true);
+      }
+      else if (action === "signout") { handleSignOut(); }
+      else if (action === "nav-tab") { S.activeTab = btn.dataset.tab; render(); }
+      else if (action === "nav-approvals") { S.activeTab = "approvals"; S.approvalsSubTab = btn.dataset.sub || "dealers"; render(); }
+      else if (action === "approvals-sub") { S.approvalsSubTab = btn.dataset.sub; render(); }
+      else if (action === "gen-create-pwd") {
+        S.createDraft.password = generateStrongPassword();
+        const el = document.getElementById("cr-pwd");
+        if (el) el.value = S.createDraft.password;
+      }
+      else if (action === "add-lead") { openLeadModal(); }
+      else if (action === "edit-lead") {
+        const l = S.leads.find(x => x.id === btn.dataset.id);
+        if (l) openLeadModal(l);
+      }
+      else if (action === "delete-lead") {
+        const l = S.leads.find(x => x.id === btn.dataset.id);
+        if (!l) return;
+        confirmModal({
+          title: "Delete Lead?",
+          message: `Remove "${l.shopName}" permanently from the Master Tracker?`,
+          confirmLabel: "Delete",
+          danger: true,
+          onConfirm: async () => {
+            await deleteDoc(docRef("leads", l.id));
+            await logAudit("LEAD_DELETED", `Deleted ${l.shopName}`);
+            toast("Lead deleted.", "success");
+          }
+        });
+      }
+      else if (action === "quick-status") {
+        await updateDoc(docRef("leads", btn.dataset.id), { status: btn.dataset.status, updatedAt: serverTimestamp() });
+        toast(`Marked as ${btn.dataset.status}.`, "success");
+      }
+      else if (action === "export-csv") { exportLeadsCsv(); }
+      else if (action === "script-lang") { S.scriptLang = btn.dataset.lang; render(); }
+      else if (action === "copy-script") {
+        const lead = S.leads.find(l => l.id === S.selectedLeadId) || S.leads[0];
+        const sc = getScriptsList(lead, S.scriptTempPassword).find(x => x.id === btn.dataset.sid);
+        if (sc) copyText(sc.text, `"${sc.title}" copied!`);
+      }
+      else if (action === "wa-missing") { toast("Add a phone number for this shop in Master Tracker first.", "warn"); }
+      else if (action === "grant-access") {
+        const l = S.leads.find(x => x.id === btn.dataset.id);
+        if (l) openGrantOrNominateModal(l, true);
+      }
+      else if (action === "nominate-dealer") {
+        const l = S.leads.find(x => x.id === btn.dataset.id);
+        if (l) openGrantOrNominateModal(l, false);
+      }
+      else if (action === "approve-user") {
+        const u = S.users.find(x => x.id === btn.dataset.id);
+        if (!u) return;
+        try {
+          await updateDoc(docRef("users", u.id), {
+            status: "approved",
+            approvedAt: serverTimestamp(),
+            approvedBy: S.currentUser.email
+          });
+          if (u.role === "dealer" && u.linkedLeadId) {
+            await updateDoc(docRef("leads", u.linkedLeadId), { dealerUserId: u.id, status: "Onboarded", updatedAt: serverTimestamp() }).catch(() => {});
+          }
+          await logAudit("USER_APPROVED", `Approved ${u.role}: ${u.email}`);
+          toast(`Approved ${u.shopName || u.fullName}!`, "success");
+        } catch (err) { toast("Approval failed: " + formatErr(err), "error"); }
+      }
+      else if (action === "reject-user") {
+        const u = S.users.find(x => x.id === btn.dataset.id);
+        if (!u) return;
+        confirmModal({
+          title: "Reject Access Request?",
+          message: `Decline access for ${u.shopName || u.fullName} (${u.email})?`,
+          confirmLabel: "Reject",
+          danger: true,
+          onConfirm: async () => {
+            await updateDoc(docRef("users", u.id), { status: "rejected", rejectedAt: serverTimestamp(), rejectedBy: S.currentUser.email });
+            await logAudit("USER_REJECTED", `Rejected ${u.role}: ${u.email}`);
+            toast("Request declined.", "info");
+          }
+        });
+      }
+      else if (action === "revoke-user") {
+        const u = S.users.find(x => x.id === btn.dataset.id);
+        if (!u) return;
+        confirmModal({
+          title: "Revoke Access?",
+          message: `Immediately lock out ${u.shopName || u.fullName} (${u.email})? You can re-approve them later.`,
+          confirmLabel: "Revoke Access",
+          danger: true,
+          onConfirm: async () => {
+            await updateDoc(docRef("users", u.id), { status: "revoked", revokedAt: serverTimestamp(), revokedBy: S.currentUser.email });
+            await logAudit("USER_REVOKED", `Revoked ${u.role}: ${u.email}`);
+            toast("User access revoked.", "warn");
+          }
+        });
+      }
+      else if (action === "reset-pwd") {
+        const u = S.users.find(x => x.id === btn.dataset.id);
+        if (u) openResetPasswordModal(u);
+      }
+      else if (action === "delete-user") {
+        const u = S.users.find(x => x.id === btn.dataset.id);
+        if (!u) return;
+        confirmModal({
+          title: "Delete User Account?",
+          message: `Permanently delete ${u.email}?`,
+          confirmLabel: "Delete",
+          danger: true,
+          onConfirm: async () => {
+            await deleteDoc(docRef("users", u.id));
+            await logAudit("USER_DELETED", `Deleted ${u.email}`);
+            toast("User deleted.", "success");
+          }
+        });
+      }
+      else if (action === "resolve-thread") {
+        const did = btn.dataset.dealerId;
+        const batch = writeBatch(S.db);
+        S.messages.filter(m => m.dealerUserId === did && !m.resolved).forEach(m => {
+          batch.update(docRef("dealer_messages", m.id), { resolved: true });
+        });
+        await batch.commit();
+        toast("Thread marked resolved.", "success");
+      }
+    });
+
+    // =========================================================================
+    // BOOTSTRAP (Render Sign In Immediately — Never Block Startup)
+    // =========================================================================
+    render();
+    initFirebase(false);
+  </script>
+</body>
+</html>
