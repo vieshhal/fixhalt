@@ -721,13 +721,13 @@ service cloud.firestore {
         }
         if (!S.db) {
   try {
-            S.db = initializeFirestore(S.app, {
-              experimentalForceLongPolling: true,
-              useFetchStreams: false
-            }, "default");
-          } catch {
-            S.db = getFirestore(S.app, "default");
-          }
+           S.db = initializeFirestore(S.app, {
+  experimentalForceLongPolling: true,
+  useFetchStreams: false
+}, "(default)");
+} catch {
+  S.db = getFirestore(S.app, "(default)");
+}
         }
 
         // Ensure Firebase Auth session exists before reading/writing Firestore
