@@ -82,7 +82,7 @@
     // =========================================================================
     // CONSTANTS & STARTER DATA
     // =========================================================================
-  const ZONES = ["Central", "East", "West", "South", "North", "Old City", "Secunderabad"];
+    const ZONES = ["Central", "East", "West", "South", "North", "Old City", "Secunderabad"];
     const VEHICLE_TYPES = ["Car", "Bike", "Car & Bike", "Decor Shop"];
     const LEAD_STATUSES = ["New", "Contacted", "Interested", "Follow-Up", "Onboarded", "Not Interested"];
 
@@ -720,14 +720,14 @@ service cloud.firestore {
           S.auth = getAuth(S.app);
         }
         if (!S.db) {
-  try {
-           S.db = initializeFirestore(S.app, {
-  experimentalForceLongPolling: true,
-  useFetchStreams: false
-}, "(default)");
-} catch {
-  S.db = getFirestore(S.app, "(default)");
-}
+          try {
+            S.db = initializeFirestore(S.app, {
+              experimentalAutoDetectLongPolling: true,
+              useFetchStreams: false
+            });
+          } catch {
+            S.db = getFirestore(S.app);
+          }
         }
 
         // Ensure Firebase Auth session exists before reading/writing Firestore
@@ -2274,7 +2274,8 @@ service cloud.firestore {
       `;
     }
 
-     const areas = [...new Set(S.leads.map(l => l.area).filter(Boolean))].sort();
+    function renderTrackerTab() {
+      const areas = [...new Set(S.leads.map(l => l.area).filter(Boolean))].sort();
       const filtered = getFilteredLeads();
       const isAdmin = S.currentUser.role === "admin";
 
@@ -2303,7 +2304,11 @@ service cloud.firestore {
               </select>
               <select id="flt-area" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
                 <option value="All">All Areas</option>
-                ${areas.map(a => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(a)}</option>`).join("")}${esc(t)}</option>`).join("")}
+                ${areas.map(a => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(a)}</option>`).join("")}
+              </select>
+              <select id="flt-type" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
+                <option value="All">All Types</option>
+                ${VEHICLE_TYPES.map(t => `<option value="${esc(t)}" ${S.filters.type === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
               </select>
               <select id="flt-status" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
                 <option value="All">All Statuses</option>
@@ -2945,7 +2950,7 @@ service cloud.firestore {
         }
         render();
       }
-else if (el.id === "flt-zone") { S.filters.zone = el.value; render(); }
+      else if (el.id === "flt-zone") { S.filters.zone = el.value; render(); }
       else if (el.id === "flt-area") { S.filters.area = el.value; render(); }
       else if (el.id === "flt-type") { S.filters.type = el.value; render(); }
       else if (el.id === "flt-status") { S.filters.status = el.value; render(); }
