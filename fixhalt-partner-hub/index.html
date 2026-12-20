@@ -83,12 +83,6 @@
     // CONSTANTS & STARTER DATA
     // =========================================================================
   const ZONES = ["Central", "East", "West", "South", "North", "Old City", "Secunderabad"];
-// areas of one zone = list above + any custom area already saved on a lead in that zone
-function areasInZone(z) {
-  const set = new Set(ZONE_AREAS[z] || []);
-  (S.leads || []).forEach(l => { if (l.zone === z && l.area) set.add(l.area); });
-  return [...set].sort((a, b) => a.localeCompare(b));
-}
     const VEHICLE_TYPES = ["Car", "Bike", "Car & Bike", "Decor Shop"];
     const LEAD_STATUSES = ["New", "Contacted", "Interested", "Follow-Up", "Onboarded", "Not Interested"];
 
