@@ -14,7 +14,7 @@
 window.FIXHALT_CONFIG = {
   appId: "fixhalt-partner-hub",
   firebaseConfig: {
-    apiKey: "AIzaSyCQl6_RnI9U0MboChwVE2s0Ev73a5aMwPg",
+    apiKey: "AIzaSyCQl6_RnI9U0Mbo0hwVE2s0Ev73a5aMwPg",
     authDomain: "fixhalt-37c5b.firebaseapp.com",
     projectId: "fixhalt-37c5b",
     storageBucket: "fixhalt-37c5b.firebasestorage.app",
