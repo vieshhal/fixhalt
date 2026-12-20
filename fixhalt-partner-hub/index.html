@@ -82,15 +82,7 @@
     // =========================================================================
     // CONSTANTS & STARTER DATA
     // =========================================================================
-   const ZONE_AREAS = {
-  "Central": ["Abids","Amberpet","Ameerpet","Banjara Hills","Begumpet","Domalguda","Erragadda","Himayatnagar","Jubilee Hills","Kachiguda","Khairatabad","Koti","Lakdikapul","Madhura Nagar","Masab Tank","Moti Nagar","Musheerabad","Nallakunta","Nampally","Narayanguda","Panjagutta","Punjagutta","SR Nagar","Sanath Nagar","Somajiguda","Srinagar Colony","Vidyanagar","Yousufguda"],
-  "East": ["Adibatla","Boduppal","Cherlapally","Dilsukhnagar","ECIL","Ghatkesar","Habsiguda","Hayathnagar","Kapra","Kothapet","LB Nagar","Nacharam","Nagole","Ramanthapur","Saroornagar","Tarnaka","Uppal","Vanasthalipuram"],
-  "West": ["Bachupally","Chanda Nagar","Financial District","Gachibowli","Gandipet","HiTech City","Khajaguda","Kondapur","Kothaguda","Kukatpally","Lingampally","Madhapur","Madinaguda","Manikonda","Miyapur","Moosapet","Nallagandla","Nanakramguda","Narsingi","Nizampet","Patancheru","Raidurg","Ramachandrapuram","Serilingampally","Tellapur"],
-  "South": ["Attapur","Mehdipatnam","Rajendranagar","Shaikpet","Shamshabad","Tolichowki"],
-  "North": ["Alwal","Dundigal","Gajularamaram","Jeedimetla","Kompally","Quthbullapur","Shamirpet","Suchitra"],
-  "Old City": ["Bahadurpura","Champapet","Charminar","Falaknuma","Karwan","Malakpet","Old City","Saidabad"],
-  "Secunderabad": ["Bowenpally","Karkhana","Lallaguda","Malkajgiri","Maredpally","Mettuguda","Neredmet","Padmaraonagar","Sainikpuri","Secunderabad","Sikh Village","Tirumalagiri","Trimulgherry","West Marredpally","Yapral"]
-};
+  const ZONES = ["Central", "East", "West", "South", "North", "Old City", "Secunderabad"];
 // areas of one zone = list above + any custom area already saved on a lead in that zone
 function areasInZone(z) {
   const set = new Set(ZONE_AREAS[z] || []);
@@ -2288,11 +2280,7 @@ service cloud.firestore {
       `;
     }
 
-    function renderTrackerTab() {
-const areaOpt = (a) => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(a)}</option>`;
-const areaOptionsHtml = S.filters.zone !== "All"
-  ? areasInZone(S.filters.zone).map(areaOpt).join("")
-  : ZONES.map(z => `<optgroup label="${esc(z)}">${areasInZone(z).map(areaOpt).join("")}</optgroup>`).join("");
+     const areas = [...new Set(S.leads.map(l => l.area).filter(Boolean))].sort();
       const filtered = getFilteredLeads();
       const isAdmin = S.currentUser.role === "admin";
 
@@ -2321,11 +2309,7 @@ const areaOptionsHtml = S.filters.zone !== "All"
               </select>
               <select id="flt-area" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
                 <option value="All">All Areas</option>
-                ${areaOptionsHtml}${esc(a)}</option>`).join("")}
-              </select>
-              <select id="flt-type" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
-                <option value="All">All Types</option>
-                ${VEHICLE_TYPES.map(t => `<option value="${esc(t)}" ${S.filters.type === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                ${areas.map(a => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(t)}</option>`).join("")}
               </select>
               <select id="flt-status" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
                 <option value="All">All Statuses</option>
@@ -2967,11 +2951,7 @@ const areaOptionsHtml = S.filters.zone !== "All"
         }
         render();
       }
-   else if (el.id === "flt-zone") {
-  S.filters.zone = el.value;
-  if (el.value !== "All" && S.filters.area !== "All" && !areasInZone(el.value).includes(S.filters.area)) S.filters.area = "All";
-  render();
-}
+else if (el.id === "flt-zone") { S.filters.zone = el.value; render(); }
       else if (el.id === "flt-area") { S.filters.area = el.value; render(); }
       else if (el.id === "flt-type") { S.filters.type = el.value; render(); }
       else if (el.id === "flt-status") { S.filters.status = el.value; render(); }
