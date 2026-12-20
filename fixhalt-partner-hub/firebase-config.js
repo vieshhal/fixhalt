@@ -12,17 +12,14 @@
 // =========================================================================
 
 window.FIXHALT_CONFIG = {
-  // Workspace ID used in Firestore path: /artifacts/{appId}/public/data/...
-  // Keep this the same for your team and all onboarding dealers.
   appId: "fixhalt-partner-hub",
-
-  // Paste your Firebase Web App config below:
   firebaseConfig: {
-    apiKey: "PASTE_YOUR_API_KEY_HERE",
-    authDomain: "PASTE_YOUR_PROJECT_ID.firebaseapp.com",
-    projectId: "PASTE_YOUR_PROJECT_ID",
-    storageBucket: "PASTE_YOUR_PROJECT_ID.firebasestorage.app",
-    messagingSenderId: "PASTE_YOUR_MESSAGING_SENDER_ID",
-    appId: "PASTE_YOUR_APP_ID"
+    apiKey: "AIzaSyCQl6_RnI9U0MboChwVE2s0Ev73a5aMwPg",
+    authDomain: "fixhalt-37c5b.firebaseapp.com",
+    projectId: "fixhalt-37c5b",
+    storageBucket: "fixhalt-37c5b.firebasestorage.app",
+    messagingSenderId: "286041891207",
+    appId: "1:286041891207:web:4664607c7aae1170c23322",
+    measurementId: "G-4DMX3M9605"
   }
 };
