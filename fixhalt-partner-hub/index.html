@@ -724,9 +724,9 @@ service cloud.firestore {
             S.db = initializeFirestore(S.app, {
               experimentalForceLongPolling: true,
               useFetchStreams: false
-            });
+            }, "Default" );
           } catch {
-            S.db = getFirestore(S.app);
+            S.db = getFirestore(S.app, "Default);
           }
         }
 
