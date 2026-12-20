@@ -720,13 +720,13 @@ service cloud.firestore {
           S.auth = getAuth(S.app);
         }
         if (!S.db) {
-     try {
+  try {
             S.db = initializeFirestore(S.app, {
               experimentalForceLongPolling: true,
               useFetchStreams: false
-            }, "Default");
+            }, "(default)");
           } catch {
-            S.db = getFirestore(S.app, "Default");
+            S.db = getFirestore(S.app, "(default)");
           }
         }
 
