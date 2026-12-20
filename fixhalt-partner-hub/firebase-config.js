@@ -12,12 +12,13 @@
 // =========================================================================
 
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
-  apiKey: "AIzaSyBsJfX03WMlfyld-UqkctOzii4l41Y9RSY",
-  authDomain: "fixhalt-2d3da.firebaseapp.com",
-  projectId: "fixhalt-2d3da",
-  storageBucket: "fixhalt-2d3da.firebasestorage.app",
-  messagingSenderId: "314407188954",
-  appId: "fixhalt-partner-hub",
-  measurementId: "G-C8GNN9G3S7"
+  apiKey: "AIzaSyCQl6_RnI9U0MboOhwVE2s0Ev73a5aMwPg",
+  authDomain: "fixhalt-37c5b.firebaseapp.com",
+  projectId: "fixhalt-37c5b",
+  storageBucket: "fixhalt-37c5b.firebasestorage.app",
+  messagingSenderId: "286041891207",
+  appId: "1:286041891207:web:4664607c7aae1170c23322",
+  measurementId: "G-4DMX3M9605"
 };
