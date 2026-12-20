@@ -15,7 +15,7 @@
               50: '#FFF7ED',
               100: '#FFEDD5',
               200: '#FED7AA',
-              400: '#FB923C',
+              400: '#FB923C',t
               500: '#F97316',
               600: '#EA580C',
               700: '#C2410C'
@@ -720,9 +720,9 @@ service cloud.firestore {
           S.auth = getAuth(S.app);
         }
         if (!S.db) {
-          try {
+     try {
             S.db = initializeFirestore(S.app, {
-              experimentalAutoDetectLongPolling: true,
+              experimentalForceLongPolling: true,
               useFetchStreams: false
             });
           } catch {
