@@ -2303,7 +2303,7 @@ service cloud.firestore {
               </select>
               <select id="flt-area" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
                 <option value="All">All Areas</option>
-                ${areas.map(a => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(t)}</option>`).join("")}
+                ${areas.map(a => `<option value="${esc(a)}" ${S.filters.area === a ? "selected" : ""}>${esc(a)}</option>`).join("")}${esc(t)}</option>`).join("")}
               </select>
               <select id="flt-status" class="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 outline-none">
                 <option value="All">All Statuses</option>
